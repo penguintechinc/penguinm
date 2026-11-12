@@ -22,6 +22,15 @@ workspace:
   - apps/penguin_reference
   - apps/penguincloud
   - apps/gazer
+  - apps/waddles
+  - apps/ruffled
+  - apps/elder
+  - apps/elder_support
+  - apps/nest_drive
+  - apps/tobogganing
+  - apps/tobogganing_connect
+  - apps/tobogganing_squawk
+  - apps/waddleai_chat
 dev_dependencies:
   melos: 8.7.0
 # melos 8.7.0 reads scripts/command/repository from this `melos:` key (not a

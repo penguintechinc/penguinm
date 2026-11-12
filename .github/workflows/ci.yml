@@ -85,6 +85,15 @@ jobs:
         app:
           - penguin_reference
           - penguincloud
+          - waddles
+          - ruffled
+          - elder
+          - elder_support
+          - nest_drive
+          - tobogganing
+          - tobogganing_connect
+          - tobogganing_squawk
+          - waddleai_chat
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
