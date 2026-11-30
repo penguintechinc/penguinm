@@ -2,7 +2,13 @@ import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_ui/penguin_ui.dart';
-import 'features/home/home_module.dart';
+import 'features/activity/activity_module.dart';
+import 'features/chat/chat_module.dart';
+import 'features/communities/communities_module.dart';
+import 'features/forums/forums_module.dart';
+import 'features/leaderboard/leaderboard_module.dart';
+import 'features/profile/profile_module.dart';
+import 'features/voice/voice_module.dart';
 
 /// Semantic version for Waddles, kept in sync with `pubspec.yaml`.
 const String appVersion = '0.1.0';
@@ -36,7 +42,15 @@ AppManifest buildManifestFor({required AppConfig config}) {
       ),
     ),
     brand: const AppBrand(displayName: 'Waddles'),
-    features: const [HomeModule()],
+    features: [
+      CommunitiesModule(),
+      ChatModule(),
+      ForumsModule(),
+      VoiceModule(),
+      ActivityModule(),
+      LeaderboardModule(),
+      ProfileModule(),
+    ],
     applicationId: 'io.penguintech.waddles',
   );
 }

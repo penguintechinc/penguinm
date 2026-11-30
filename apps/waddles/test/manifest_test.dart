@@ -1,7 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:waddles/features/home/home_module.dart';
+import 'package:waddles/features/activity/activity_module.dart';
+import 'package:waddles/features/chat/chat_module.dart';
+import 'package:waddles/features/communities/communities_module.dart';
+import 'package:waddles/features/forums/forums_module.dart';
+import 'package:waddles/features/leaderboard/leaderboard_module.dart';
+import 'package:waddles/features/profile/profile_module.dart';
+import 'package:waddles/features/voice/voice_module.dart';
 import 'package:waddles/manifest.dart';
 
 AppConfig _config() => AppConfig(
@@ -35,11 +41,34 @@ void main() {
       expect(hosted.redirectUri, 'io.penguintech.waddles.dev://oauth/callback');
     });
 
-    test('contributes the HomeModule feature', () {
+    test('contributes all 7 social and core modules', () {
       final manifest = buildManifestFor(config: _config());
 
-      expect(manifest.features, hasLength(1));
-      expect(manifest.features.whereType<HomeModule>(), hasLength(1));
+      expect(manifest.features, hasLength(7));
+      expect(manifest.features.whereType<CommunitiesModule>(), hasLength(1));
+      expect(manifest.features.whereType<ChatModule>(), hasLength(1));
+      expect(manifest.features.whereType<ForumsModule>(), hasLength(1));
+      expect(manifest.features.whereType<VoiceModule>(), hasLength(1));
+      expect(manifest.features.whereType<ActivityModule>(), hasLength(1));
+      expect(manifest.features.whereType<LeaderboardModule>(), hasLength(1));
+      expect(manifest.features.whereType<ProfileModule>(), hasLength(1));
+
+      expect(
+        manifest.features.whereType<CommunitiesModule>().single.flagKey,
+        isNull,
+      );
+      expect(
+        manifest.features.whereType<ForumsModule>().single.flagKey,
+        'waddles.community.forums',
+      );
+      expect(
+        manifest.features.whereType<VoiceModule>().single.flagKey,
+        'waddlebot.voice',
+      );
+      expect(
+        manifest.features.whereType<LeaderboardModule>().single.flagKey,
+        'waddlebot.reputation',
+      );
     });
 
     test('carries config and default routes', () {

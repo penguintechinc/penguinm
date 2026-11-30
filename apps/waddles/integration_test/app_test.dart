@@ -85,7 +85,7 @@ void main() {
           await tester.tap(find.text('Continue to sign in'));
           await tester.pumpAndSettle();
 
-          expect(find.text('Home'), findsWidgets);
+          expect(find.text('Communities'), findsWidgets);
           expect(find.text('Continue to sign in'), findsNothing);
           expect(authBackend.loginRequests, hasLength(1));
 
