@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_core/penguin_core.dart';
 
 void main() {
-  test('KnownApps.all has exactly fourteen entries', () {
-    expect(KnownApps.all, hasLength(14));
+  test('KnownApps.all has exactly fifteen entries', () {
+    expect(KnownApps.all, hasLength(15));
   });
 
   test('KnownApps.all has unique ids', () {
@@ -27,6 +27,13 @@ void main() {
     expect(gazer, isNotNull);
     expect(gazer!.displayName, 'Gazer');
     expect(gazer.productKey, 'waddlebot');
+
+    final waddlebot = KnownApps.byId('waddlebot');
+    expect(waddlebot, isNotNull);
+    expect(waddlebot!.displayName, 'WaddleBot');
+    expect(waddlebot.applicationId, 'io.penguintech.waddlebot');
+    expect(waddlebot.productKey, 'waddlebot');
+    expect(waddlebot.family, 'Waddles');
   });
 
   test('KnownApps.byId returns null for an unknown id', () {
@@ -44,6 +51,7 @@ void main() {
       'gazer': 'Waddles',
       'waddles': 'Waddles',
       'ruffled': 'Waddles',
+      'waddlebot': 'Waddles',
       'current': 'Current',
       'skauswatch': 'SkausWatch',
       'skauswatch_vault': 'SkausWatch',

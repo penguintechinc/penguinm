@@ -1,12 +1,13 @@
 # PenguinTech Mobile Apps
 
-Fourteen apps are planned. Directory = `apps/<snake_case>`; `applicationId` = `io.penguintech.<snake_case>`; flag keys = `<product>.<app>.<feature>` for multi-app products (still prefixed by the product key, so `FeatureFlags`' prefix check holds). Product keys and prod domains come from the `penguintech-reference` skill (resolved 2026-09-14). The reference marks Current and SkausWatch as deprecated products; they stay on the roster because the user listed them — confirm before scaffolding either.
+Fifteen apps are planned. Directory = `apps/<snake_case>`; `applicationId` = `io.penguintech.<snake_case>`; flag keys = `<product>.<app>.<feature>` for multi-app products (still prefixed by the product key, so `FeatureFlags`' prefix check holds). Product keys and prod domains come from the `penguintech-reference` skill (resolved 2026-09-14). The reference marks Current and SkausWatch as deprecated products; they stay on the roster because the user listed them — confirm before scaffolding either.
 
 | App | Dir | Product key | Family / parent (repo) | Prod domain | Purpose | Anticipated native modules |
 |---|---|---|---|---|---|---|
 | Gazer | `gazer` | `waddlebot` | Waddles (`waddlebot`) | waddles.app | streaming companion (Gazer Mobile v2, incoming) | RTMP encoder, Camera2/UVC, USB audio (already in v2) |
 | Waddles | `waddles` | `waddlebot` | Waddles (`waddlebot`) | waddles.app | chat / community management (Discord-class) | push notifications, media capture |
 | Ruffled | `ruffled` | `waddlebot` | Waddles (`waddlebot`) | waddles.app | CRM / support / sales companion | — |
+| WaddleBot | `waddlebot` | `waddlebot` | Waddles (`waddlebot`) | waddles.app | companion mobile app for streamers, moderators, and community admins | — |
 | Current | `current` | `current` | Current (`current`), Waddles companion | currenturl.app | marketing / shortlink companion | share-sheet intent |
 | SkausWatch | `skauswatch` | `skauswatch` | SkausWatch (`skauswatch`) | skauswatch.app | monitoring companion | — |
 | SkausWatch Vault | `skauswatch_vault` | `skauswatch` | SkausWatch (`skauswatch`) | skauswatch.app | passwords, passkeys — security-sensitive | Credential Manager / passkeys, biometric unlock, hardware keystore (Kotlin) |
@@ -19,7 +20,7 @@ Fourteen apps are planned. Directory = `apps/<snake_case>`; `applicationId` = `i
 | PenguinCloud | `penguincloud` | `penguincloud` | PenguinCloud (`penguincloud`) | penguincloud.io | infra overview + basic management (Gough etc.); hub that points to the other apps | — |
 | WaddleAI Chat | `waddleai_chat` | `waddleai` | WaddleAI (`waddleai`) | waddleai.app | chat client | — |
 
-Every app is a set of **modules** that mirror (much lighter) the product's server and web UI modules, and its feature flags mirror theirs: a module-level flag key is the SAME key the server/web UI use (`<product>.<module>`), so one PostHog toggle governs every surface; only mobile-specific sub-features get `<product>.<app>.<feature>`. `FeatureModule.id` equals the server module name. All fourteen apps share one UX design and style (`PenguinTheme`, `ResponsiveScaffold`, the same components); per-app branding is limited to name, logo, and an optional seed colour — no per-app theme forks.
+Every app is a set of **modules** that mirror (much lighter) the product's server and web UI modules, and its feature flags mirror theirs: a module-level flag key is the SAME key the server/web UI use (`<product>.<module>`), so one PostHog toggle governs every surface; only mobile-specific sub-features get `<product>.<app>.<feature>`. `FeatureModule.id` equals the server module name. All fifteen apps share one UX design and style (`PenguinTheme`, `ResponsiveScaffold`, the same components); per-app branding is limited to name, logo, and an optional seed colour — no per-app theme forks.
 
 Design consequences: the shell gains a sibling-app launcher (§4.10) so companions open each other by deep link or fall back to the store; families share `AuthConfig`/tenant so a user signs in once per family (OIDC issuer per product); every companion's `env/*.json` names its family's API base. The security-sensitive three keep secrets only in platform secure storage and are the first candidates for the native-module policy in `docs/NATIVE_MODULES.md`.
 
