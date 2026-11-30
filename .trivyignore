@@ -1,0 +1,31 @@
+# Trivy ignore list for penguinm (see also .trivyignore.yaml + trivy.yaml for
+# path-scoped metadata).
+#
+# SUPPRESSION POLICY (owner directive, 2026-09-08): a no-fix or upstream-blocked
+# finding gets a TWO WEEK review-by date (`exp:YYYY-MM-DD` and
+# `Review by <date>`), not a multi-month or open-ended one. When re-triaging,
+# re-run `trivy fs` without `--ignorefile` (or after `exp:`) and verify whether
+# upstream `semgrep` has relaxed its transitive dependency pins before
+# extending.
+#
+# --- 1. semgrep transitive pins in tooling/security/requirements.txt ---------
+# `semgrep` (1.187.0, latest on PyPI as of 2026-11-30; pinned in
+# tooling/security/requirements.in) hard-pins `mcp==1.29.0`,
+# `opentelemetry-api~=1.37.0` (`>=1.37.0,<1.38.0`), and `wcmatch~=8.3`
+# (`>=8.3,<9.0`) in its wheel metadata:
+#   - mcp 1.29.0: CVE-2026-115563 (HIGH), CVE-2026-116684, CVE-2026-116685,
+#                 CVE-2026-116686, CVE-2026-59951 (MEDIUM)
+#   - opentelemetry-api 1.37.0: CVE-2026-114603, CVE-2026-126360 (MEDIUM)
+#   - wcmatch 8.5.2: CVE-2026-132276 (MEDIUM)
+#
+# Added 2026-11-30. Review by 2026-12-14 (exp:2026-12-14) — drop once upstream
+# `semgrep` relaxes its `mcp` (>=1.30.0), `opentelemetry-api` (>=1.45.2), and
+# `wcmatch` (>=11.2) version constraints.
+CVE-2026-115563 exp:2026-12-14
+CVE-2026-116684 exp:2026-12-14
+CVE-2026-116685 exp:2026-12-14
+CVE-2026-116686 exp:2026-12-14
+CVE-2026-59951 exp:2026-12-14
+CVE-2026-114603 exp:2026-12-14
+CVE-2026-126360 exp:2026-12-14
+CVE-2026-132276 exp:2026-12-14
