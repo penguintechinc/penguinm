@@ -65,7 +65,9 @@ If any are missing, the build fails (safe).
 
 ## CI/CD Workflows
 
-### ci.yml (Every PR, commit to release/** and main)
+### ci.yml & security.yml (Every PR, commit to `*/release/**`, `release/**`, and `main`)
+
+`ci.yml` and `security.yml` both trigger on pushes to `*/release/**` (app-scoped release branches such as `gazer/release/v0.1.X` or `penguincloud/release/v0.1.X`), `release/**` (shared-workspace release branches), and `main`.
 
 1. **Dart jobs**: `flutter analyze`, `dart format`, every package `flutter test --coverage`, `coverage-gate.sh`
 2. **Android jobs**: matrix over apps, `flutter build apk --debug --flavor dev`, upload artifact
@@ -122,7 +124,7 @@ Edit that same app's `CHANGELOG.md`:
 - Updated UI for tablet landscape
 ```
 
-Commit to that app's release branch, `release/<app>/vX.Y.X` (e.g. `release/penguincloud/v0.1.X`).
+Commit to that app's release branch, `<app>/release/vX.Y.X` (e.g. `penguincloud/release/v0.1.X`, `gazer/release/v0.1.X`).
 
 ### 2. Run Pre-Release Tests
 
@@ -165,7 +167,7 @@ gh release create penguincloud/v0.1.1                # prod (GitHub release)
 - **Production track**: monitor crash rates, ANRs, ratings
 
 If a critical bug is found for that app:
-- Hotfix on its `release/<app>/v0.1.X` branch
+- Hotfix on its `<app>/release/v0.1.X` branch
 - Tag `<app>/v0.1.2`
 - Create new release
 - CI uploads to prod track (that app only)
@@ -212,10 +214,10 @@ Each app queries its own `app=<app>` version state — `latestVersion`/`minimumV
 
 If a critical bug is discovered in prod for app `<app>`:
 
-1. **Checkout that app's release branch**: `git checkout release/<app>/v0.1.X`
-2. **Create hotfix branch**: `git checkout -b fix/critical-bug`
+1. **Checkout that app's release branch**: `git checkout <app>/release/v0.1.X`
+2. **Create hotfix branch**: `git checkout -b <app>/fix/critical-bug`
 3. **Fix the bug**, test locally and in CI
-4. **Create PR** into `release/<app>/v0.1.X`, get review
+4. **Create PR** into `<app>/release/v0.1.X`, get review
 5. **Merge** when green
 6. **Update** `apps/<app>/VERSION` to `0.1.2`
 7. **Tag** `<app>/v0.1.2` and create a GitHub release
