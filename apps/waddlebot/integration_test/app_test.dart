@@ -161,6 +161,7 @@ void main() {
   group('WaddleBot integration tests', () {
     testWidgets(
       'signs in, loads Live Ops, navigates all 5 modules, and records startup histogram',
+      semanticsEnabled: false,
       (WidgetTester tester) async {
         final config = AppConfig(
           productKey: 'waddlebot',
