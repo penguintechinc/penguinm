@@ -39,12 +39,12 @@ ARG ANDROID_CMAKE_VERSION
 # - libglu1-mesa: OpenGL utilities
 # libglu1-mesa: NOT in Flutter's documented Linux prerequisites, but flutter_tester (flutter test) loads libGLU at runtime (flutter/flutter#17297) — kept for tests, not a desktop toolchain.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    openjdk-17-jdk-headless=17.0.20.1+1-1~deb12u1 \
+    openjdk-17-jdk-headless=17.0.21.1+2-1~deb12u1 \
     git=1:2.39.5-0+deb12u3 \
     curl=7.88.1-10+deb12u15 \
     unzip=6.0-28+deb12u1 \
-    xz-utils=5.4.1-1+deb12u1 \
-    ca-certificates=20250419~deb12u1 \
+    xz-utils=5.4.1-1+deb12u2 \
+    ca-certificates=20250419~deb12u2 \
     clang=1:14.0-55.7~deb12u1 \
     cmake=3.25.1-1 \
     ninja-build=1.11.1-2~deb12u1 \
