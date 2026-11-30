@@ -258,6 +258,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get forceLibuvcLabel => 'Force libuvc';
 
   @override
+  String get forceLibuvcSubtitle =>
+      'Skip the 3 s Camera2 wait and use libuvc directly';
+
+  @override
   String get saveButtonLabel => 'Save';
 
   @override
@@ -306,6 +310,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get statusPanelUvcNotConnectedLabel => 'No capture card connected';
+
+  @override
+  String get statusPanelUvcBackendCamera2Label => 'Camera2';
+
+  @override
+  String get statusPanelUvcBackendLibuvcLabel => 'libuvc';
+
+  @override
+  String statusPanelUvcConnectedLabel(String name, String backend) {
+    return 'Connected ($name, $backend)';
+  }
+
+  @override
+  String statusPanelUvcStreamingLabel(
+    String name,
+    String backend,
+    String format,
+  ) {
+    return 'Streaming $name ($backend, $format)';
+  }
 
   @override
   String get statusPanelStreamLabel => 'Stream';

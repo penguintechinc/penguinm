@@ -94,6 +94,42 @@ void main() {
         expect(state.lastFetched, fakeNow);
       },
     );
+
+    test(
+      'ignores non-boolean feature values without discarding valid boolean flags',
+      () async {
+        when(
+          () => client.post(
+            any(),
+            headers: any(named: 'headers'),
+            body: any(named: 'body'),
+          ),
+        ).thenAnswer((invocation) async {
+          final path = (invocation.positionalArguments.first as Uri).path;
+          if (path.endsWith('/validate')) {
+            return http.Response(jsonEncode({'valid': true}), 200);
+          }
+          return http.Response(
+            jsonEncode({
+              'features': {
+                'waddlebot.gazer.camera-stream': true,
+                'waddlebot.gazer.uvc-capture': true,
+                'multivariate.flag': 'variant-a',
+                'null.flag': null,
+              },
+            }),
+            200,
+          );
+        });
+
+        final state = await buildClient().validateAndFetchFlags();
+
+        expect(state.status, LicenseStatus.valid);
+        expect(state.flags['waddlebot.gazer.camera-stream'], isTrue);
+        expect(state.flags['waddlebot.gazer.uvc-capture'], isTrue);
+        expect(state.flags.containsKey('multivariate.flag'), isFalse);
+      },
+    );
   });
 
   group('validateAndFetchFlags network error with fresh cache', () {

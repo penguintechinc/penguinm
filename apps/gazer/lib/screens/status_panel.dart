@@ -23,6 +23,7 @@ import '../providers/telemetry_provider.dart';
 import '../providers/update_provider.dart';
 import '../services/feature_flags.dart';
 import '../services/pipeline_controller.dart';
+import '../services/source_selector.dart';
 import '../telemetry/gazer_telemetry.dart';
 import '../widgets/masked_text.dart';
 
@@ -129,6 +130,7 @@ class StatusPanel extends ConsumerWidget {
         ref.watch(pipelineStateProvider).value ?? controller.current;
     final StreamStats stats =
         ref.watch(streamStatsProvider).value ?? StreamStats.zero();
+    final PrepareResult? negotiated = ref.watch(negotiatedFormatProvider).value;
     final bool online = ref.watch(isOnlineProvider).value ?? false;
     final AsyncValue<LicenseState> licenseAsync = ref.watch(licenseProvider);
     final FeatureFlags flags = ref.watch(featureFlagsProvider);
@@ -156,6 +158,26 @@ class StatusPanel extends ConsumerWidget {
       }
     }
     final String? deviceLabel = cameraOn ? selectedDevice?.name : null;
+    final bool uvcSelected = SourceSelector.isUvcKind(selectedDevice?.kind);
+    final bool uvcOn = uvcSelected && cameraOn;
+    final String uvcBackend = selectedDevice?.kind == VideoDeviceKind.uvcLibuvc
+        ? l10n.statusPanelUvcBackendLibuvcLabel
+        : l10n.statusPanelUvcBackendCamera2Label;
+    final String? rawNegotiatedFormat = negotiated?.negotiatedFormat?.trim();
+    final String uvcText = !uvcOn
+        ? l10n.statusPanelUvcNotConnectedLabel
+        : (state is StreamingState &&
+              negotiated?.negotiatedWidth != null &&
+              negotiated?.negotiatedHeight != null &&
+              negotiated?.negotiatedFps != null)
+        ? l10n.statusPanelUvcStreamingLabel(
+            selectedDevice!.name,
+            uvcBackend,
+            rawNegotiatedFormat != null && rawNegotiatedFormat.isNotEmpty
+                ? '$rawNegotiatedFormat ${negotiated!.negotiatedWidth}x${negotiated.negotiatedHeight}@${negotiated.negotiatedFps}'
+                : '${negotiated!.negotiatedWidth}x${negotiated.negotiatedHeight}@${negotiated.negotiatedFps}',
+          )
+        : l10n.statusPanelUvcConnectedLabel(selectedDevice!.name, uvcBackend);
     final Uri? url = settings == null
         ? null
         : Uri.tryParse(settings.target.url);
@@ -178,11 +200,7 @@ class StatusPanel extends ConsumerWidget {
                   ? l10n.statusPanelCameraOnLabel(deviceLabel ?? '')
                   : l10n.statusPanelCameraOffLabel,
             ),
-            _row(
-              context,
-              l10n.statusPanelUvcLabel,
-              l10n.statusPanelUvcNotConnectedLabel,
-            ),
+            _row(context, l10n.statusPanelUvcLabel, uvcText),
             _row(
               context,
               l10n.statusPanelStreamLabel,

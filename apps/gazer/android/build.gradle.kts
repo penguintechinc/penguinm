@@ -12,6 +12,13 @@ rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
+}
+
+// Keep evaluationDependsOn(":app") in a second subprojects block so every subproject (including
+// :app itself, even when another subproject like :android_file_picker sorts alphabetically before
+// :app) gets its redirected buildDirectory before :app is evaluated and AGP wires
+// testDebugUnitTest.exec into the same directory jacocoTestReport reads from.
+subprojects {
     project.evaluationDependsOn(":app")
 
     // file_picker 8.3.7 (transitively via flutter_libs, which hard-pins this exact version --
@@ -105,15 +112,11 @@ project(":app") {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
 
         resolutionStrategy {
-            // com.google.guava:guava:28.1-android (pulled in transitively, resolved onto the real
-            // shipped debugRuntimeClasspath/debugUnitTestRuntimeClasspath/profileRuntimeClasspath
-            // configurations -- confirmed via osv-scanner against android/app/gradle.lockfile, CI
-            // run 34487728502) carries two known advisories: GHSA-5mg8-w23w-74h3 and
-            // GHSA-7g45-4rm6-3mm3 (both: temp-directory/temp-file creation with default
-            // permissions, insecure on multi-user systems). Both are fixed in 32.0.0-android --
-            // force that version everywhere in :app so the shipped classpaths resolve and lock a
-            // non-vulnerable guava instead of leaving it to whatever transitive declarer wins.
-            force("com.google.guava:guava:32.0.0-android")
+            // Force com.google.guava:guava to 33.8.0-android across :app: fixes older transitive
+            // 28.1-android advisories (GHSA-5mg8-w23w-74h3, GHSA-7g45-4rm6-3mm3) as well as
+            // GHSA-xxph-c9ww-hj94 (CVSS 8.2, fixed in 33.7.2) so osv-scanner reports zero
+            // vulnerabilities on android/app/gradle.lockfile.
+            force("com.google.guava:guava:33.8.0-android")
         }
     }
     // NOTE: dependencyLocking { lockAllConfigurations() } is deliberately NOT used here (see the

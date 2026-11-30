@@ -81,6 +81,11 @@ jobs:
       packages: read
     strategy:
       fail-fast: false
+      # NOTE: apps/gazer Android CI (non-flavored debug APK + Gradle unit/JaCoCo/
+      # ktlint/lint) activates once toolchain-image.yml publishes an updated
+      # ghcr.io/penguintechinc/penguinm/flutter-android:3.44.8@sha256:<digest>
+      # containing Android SDK cmake;3.22.1 (added to Dockerfile.flutter-android)
+      # and both ci.yml and release-android.yml bump to that digest.
       matrix:
         app:
           - penguin_reference
@@ -117,3 +122,18 @@ jobs:
           name: ${{ matrix.app }}-debug-apk
           path: apps/${{ matrix.app }}/build/app/outputs/flutter-apk/app-dev-debug.apk
           retention-days: 14
+
+  gazer-cpp-unit:
+    name: gazer-cpp-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Gazer host C++ googletest and >=90% coverage gate
+        run: apps/gazer/scripts/test_cpp_native.sh

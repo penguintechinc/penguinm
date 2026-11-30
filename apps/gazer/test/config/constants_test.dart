@@ -12,10 +12,10 @@ void main() {
     expect(kLicenseBaseUrl, 'https://license.penguintech.io/api/v2');
   });
 
-  test('the update checker polls the waddlebot repository releases', () {
+  test('the update checker polls the penguinm repository releases', () {
     expect(
       kGithubReleasesUrl,
-      'https://api.github.com/repos/penguintechinc/waddlebot/releases',
+      'https://api.github.com/repos/penguintechinc/penguinm/releases',
     );
   });
 

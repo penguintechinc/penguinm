@@ -453,6 +453,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   key: const Key('forceLibuvcSwitch'),
                   title: Text(l10n.forceLibuvcLabel),
+                  subtitle: Text(l10n.forceLibuvcSubtitle),
                   value: draft.forceLibuvc,
                   onChanged: (bool v) =>
                       _update((GazerSettings s) => s.copyWith(forceLibuvc: v)),

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import io.mockk.clearMocks
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -24,15 +25,18 @@ import io.waddlebot.gazer.pigeon.VideoDeviceKind
 import io.waddlebot.gazer.pipeline.GazerPipeline
 import io.waddlebot.gazer.pipeline.PipelineHost
 import io.waddlebot.gazer.pipeline.StreamService
+import io.waddlebot.gazer.pipeline.sources.UsbPermissionCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -70,19 +74,26 @@ class PigeonHostApiImplTest {
             orientation = OutputOrientation.LANDSCAPE,
         )
 
+    private fun buildImpl(
+        usbPermission: UsbPermissionCoordinator = mockk(relaxed = true),
+        bindTimeoutMs: Long = PigeonHostApiImpl.DEFAULT_BIND_TIMEOUT_MS,
+    ): PigeonHostApiImpl =
+        PigeonHostApiImpl(
+            context = context,
+            flutterApi = flutterApi,
+            videoDevices = { listOf(videoDevice) },
+            audioDevices = { listOf(audioDevice) },
+            usbPermission = usbPermission,
+            mainScope = CoroutineScope(Dispatchers.Unconfined),
+            bindTimeoutMs = bindTimeoutMs,
+        )
+
     @BeforeEach
     fun setUp() {
         context = mockk(relaxed = true)
         pipeline = mockk(relaxed = true)
         flutterApi = mockk(relaxed = true)
-        impl =
-            PigeonHostApiImpl(
-                context = context,
-                flutterApi = flutterApi,
-                videoDevices = { listOf(videoDevice) },
-                audioDevices = { listOf(audioDevice) },
-                mainScope = CoroutineScope(Dispatchers.Unconfined),
-            )
+        impl = buildImpl()
         impl.host =
             object : PipelineHost {
                 override fun pipeline(): GazerPipeline = pipeline
@@ -100,9 +111,27 @@ class PigeonHostApiImplTest {
     }
 
     @Test
-    fun `requestUsbPermission always resolves false in M1`() =
+    fun `requestUsbPermission delegates to the injected UsbPermissionCoordinator`() =
         runBlocking {
-            assertEquals(false, impl.requestUsbPermission("camera:external"))
+            val usbPermission = mockk<UsbPermissionCoordinator>()
+            coEvery { usbPermission.request("camera:uvc:2") } returns true
+            val hostApi = buildImpl(usbPermission = usbPermission)
+
+            val granted = hostApi.requestUsbPermission("camera:uvc:2")
+
+            assertTrue(granted)
+            coVerify { usbPermission.request("camera:uvc:2") }
+        }
+
+    @Test
+    fun `requestUsbPermission returns false when UsbPermissionCoordinator denies`() =
+        runBlocking {
+            val usbPermission = mockk<UsbPermissionCoordinator>()
+            coEvery { usbPermission.request("camera:uvc:2") } returns false
+            val hostApi = buildImpl(usbPermission = usbPermission)
+
+            assertFalse(hostApi.requestUsbPermission("camera:uvc:2"))
+            coVerify { usbPermission.request("camera:uvc:2") }
         }
 
     @Test
@@ -276,15 +305,7 @@ class PigeonHostApiImplTest {
         // unbounded await here never returns and Dart's prepare() hangs forever with the UI stuck
         // in PreparingState. assertTimeoutPreemptively is what turns that hang into a failure
         // rather than a stalled build.
-        val hostApi =
-            PigeonHostApiImpl(
-                context = context,
-                flutterApi = flutterApi,
-                videoDevices = { listOf(videoDevice) },
-                audioDevices = { listOf(audioDevice) },
-                mainScope = CoroutineScope(Dispatchers.Unconfined),
-                bindTimeoutMs = 150L,
-            )
+        val hostApi = buildImpl(bindTimeoutMs = 150L)
         every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } returns true
 
         lateinit var result: PrepareResult
@@ -310,15 +331,7 @@ class PigeonHostApiImplTest {
 
     @Test
     fun `dispose releases a prepare still waiting on the bind instead of leaking it`() {
-        val hostApi =
-            PigeonHostApiImpl(
-                context = context,
-                flutterApi = flutterApi,
-                videoDevices = { listOf(videoDevice) },
-                audioDevices = { listOf(audioDevice) },
-                mainScope = CoroutineScope(Dispatchers.Unconfined),
-                bindTimeoutMs = 60_000L,
-            )
+        val hostApi = buildImpl(bindTimeoutMs = 60_000L)
         every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } returns true
 
         lateinit var result: PrepareResult

@@ -19,6 +19,7 @@ import '../services/feature_flags.dart';
 import '../services/permission_gate.dart';
 import '../services/pipeline_controller.dart';
 import '../services/settings_validation.dart';
+import '../services/source_selector.dart';
 import '../widgets/source_picker.dart';
 import '../widgets/status_chip.dart';
 import 'status_panel.dart';
@@ -52,6 +53,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required PipelineController controller,
     required GazerSettings settings,
     required List<VideoDevice> devices,
+    required List<AudioDevice> audioDevices,
     required FeatureFlags flags,
     required OutputOrientation orientation,
     required String videoDeviceId,
@@ -65,6 +67,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         videoDeviceId: videoDeviceId,
         flags: flags,
         orientation: orientation,
+        audioDevices: audioDevices,
       );
     } on StateError catch (_) {
       if (!mounted) return;
@@ -80,11 +83,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ///
   /// Denied shows a retryable [SnackBar]; permanently denied opens a
   /// dialog linking to the system app settings page; granted proceeds
-  /// exactly as the pre-permission-gate Go Live handler did.
+  /// through [_requestUsbPermissionIfNeeded] to Go Live.
   Future<void> _requestGoLivePermissions({
     required PipelineController controller,
     required GazerSettings settings,
     required List<VideoDevice> devices,
+    required List<AudioDevice> audioDevices,
     required FeatureFlags flags,
     required String videoDeviceId,
   }) async {
@@ -95,15 +99,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     switch (outcome) {
       case PermissionOutcome.granted:
-        await _handleGoLive(
+        await _requestUsbPermissionIfNeeded(
           controller: controller,
           settings: settings,
           devices: devices,
+          audioDevices: audioDevices,
           flags: flags,
           videoDeviceId: videoDeviceId,
-          orientation: MediaQuery.orientationOf(context) == Orientation.portrait
-              ? OutputOrientation.portrait
-              : OutputOrientation.landscape,
         );
       case PermissionOutcome.denied:
         ScaffoldMessenger.of(context).showSnackBar(
@@ -115,6 +117,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 controller: controller,
                 settings: settings,
                 devices: devices,
+                audioDevices: audioDevices,
                 flags: flags,
                 videoDeviceId: videoDeviceId,
               ),
@@ -148,11 +151,92 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// Requests USB device permission via [GazerHostApi.requestUsbPermission]
+  /// before Go Live when [videoDeviceId] resolves to a UVC device (spec: the
+  /// USB permission flow gates Go Live for a capture-card source); a plain
+  /// passthrough to [_handleGoLive] for every other device kind.
+  ///
+  /// UVC sources are always landscape (spec: "UVC always landscape 16:9")
+  /// regardless of the phone/tablet's current physical orientation — computed
+  /// here rather than left to Kotlin's own defensive rotation-forcing because
+  /// Dart owns this decision per the boundary rule; the Kotlin-side force is
+  /// a backstop, not the source of truth.
+  ///
+  /// Denial shows the same retryable [SnackBar] shape as
+  /// [_requestGoLivePermissions]'s `denied` case, reusing its l10n strings —
+  /// `UsbManager`'s permission dialog has no "don't ask again" / permanently
+  /// denied state.
+  Future<void> _requestUsbPermissionIfNeeded({
+    required PipelineController controller,
+    required GazerSettings settings,
+    required List<VideoDevice> devices,
+    required List<AudioDevice> audioDevices,
+    required FeatureFlags flags,
+    required String videoDeviceId,
+  }) async {
+    final bool isUvc = devices
+        .where((VideoDevice d) => d.id == videoDeviceId)
+        .any((VideoDevice d) => SourceSelector.isUvcKind(d.kind));
+    final OutputOrientation orientation = isUvc
+        ? OutputOrientation.landscape
+        : (MediaQuery.orientationOf(context) == Orientation.portrait
+              ? OutputOrientation.portrait
+              : OutputOrientation.landscape);
+
+    if (!isUvc) {
+      await _handleGoLive(
+        controller: controller,
+        settings: settings,
+        devices: devices,
+        audioDevices: audioDevices,
+        flags: flags,
+        videoDeviceId: videoDeviceId,
+        orientation: orientation,
+      );
+      return;
+    }
+
+    final GazerHostApi host = ref.read(gazerHostApiProvider);
+    final bool granted = await host.requestUsbPermission(videoDeviceId);
+    if (!mounted) return;
+    if (!granted) {
+      final AppLocalizations l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.errorUsbPermissionDeniedMessage),
+          action: SnackBarAction(
+            label: l10n.permissionDeniedRetryLabel,
+            onPressed: () => _requestUsbPermissionIfNeeded(
+              controller: controller,
+              settings: settings,
+              devices: devices,
+              audioDevices: audioDevices,
+              flags: flags,
+              videoDeviceId: videoDeviceId,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    await _handleGoLive(
+      controller: controller,
+      settings: settings,
+      devices: devices,
+      audioDevices: audioDevices,
+      flags: flags,
+      videoDeviceId: videoDeviceId,
+      orientation: orientation,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final List<VideoDevice> devices =
-        ref.watch(videoDevicesProvider).value ?? const <VideoDevice>[];
+        ref.watch(visibleVideoDevicesProvider).value ?? const <VideoDevice>[];
+    final List<AudioDevice> audioDevices =
+        ref.watch(audioDevicesProvider).value ?? const <AudioDevice>[];
     final GazerSettings? settings = ref.watch(settingsProvider).value;
     final FeatureFlags flags = ref.watch(featureFlagsProvider);
     final PipelineController controller = ref.watch(pipelineControllerProvider);
@@ -165,7 +249,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // side-effecting. The device list always arrives asynchronously (a
     // Pigeon round trip), so the loading -> data transition this listener
     // fires on is the real first-enumeration event.
-    ref.listen<AsyncValue<List<VideoDevice>>>(videoDevicesProvider, (
+    ref.listen<AsyncValue<List<VideoDevice>>>(visibleVideoDevicesProvider, (
       AsyncValue<List<VideoDevice>>? previous,
       AsyncValue<List<VideoDevice>> next,
     ) {
@@ -238,6 +322,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         controller: controller,
                         settings: settings,
                         devices: devices,
+                        audioDevices: audioDevices,
                         flags: flags,
                         // Promoted non-null by `canGoLive`'s own
                         // `selectedDeviceId != null` conjunct.

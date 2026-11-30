@@ -1,16 +1,20 @@
-# Gazer (gazer/)
+# Gazer (apps/gazer/)
 
 Live-streaming client for Android phones and tablets. Streams the device's
-back or front camera to an RTMP endpoint (H.264 + AAC, adaptive bitrate,
-automatic reconnect). Standalone — no WaddleBot login; you supply the RTMP
-URL/key/auth. **`rtmps://` targets are rejected in M1** — the encoder
-library validates the server's certificate chain but cannot verify its TLS
-hostname, so an `rtmps://` publish would accept any chain-valid certificate
-for any name; use `rtmp://`, with RTMPS planned for a later milestone.
-M1 scope: phone camera only (no USB capture card yet
-— see M2/M3 in `docs/superpowers/specs/2026-09-07-gazer-mobile-v2-design.md`),
-and **no on-screen camera preview in M1** — the stream is verified from the
-RTMP target and the app's own StatusPanel, not a live viewfinder.
+back or front camera — or an attached USB Video Class (UVC) capture card via
+Camera2's `LENS_FACING_EXTERNAL` path (M2) or the `libuvc` JNI fallback (M3)
+— to an RTMP endpoint (H.264 + AAC, adaptive bitrate, automatic reconnect).
+Standalone — no WaddleBot login; you supply the RTMP URL/key/auth.
+**`rtmps://` targets are rejected in M1–M3** — the encoder library validates
+the server's certificate chain but cannot verify its TLS hostname, so an
+`rtmps://` publish would accept any chain-valid certificate for any name;
+use `rtmp://`, with RTMPS planned for a later milestone.
+Scope note: USB capture cards are supported on Pixel 6+/Pixel Tablet via
+Camera2-external and on Galaxy phones/tablets and other USB-host Android 10+
+devices via the 16KB-page-aligned `libuvc` JNI fallback (see
+`docs/superpowers/specs/2026-09-07-gazer-mobile-v2-design.md`), and **no
+on-screen camera preview ships in v1** — the stream is verified from the RTMP
+target and the app's own StatusPanel, not a live viewfinder.
 
 ## What works offline vs. online
 
@@ -36,7 +40,8 @@ flags usable without a network round trip.
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA`, `FOREGROUND_SERVICE_MICROPHONE` | Keep the stream alive with the screen off, per Android's foreground-service rules |
 | `INTERNET` | Publish to the RTMP endpoint |
 | `POST_NOTIFICATIONS` (Android 13+) | Show the persistent "streaming — Stop" notification |
-| `android.hardware.usb.host` feature (`required="false"`) | Reserved for M2/M3 USB capture-card support; unused in M1 |
+| `android.hardware.usb.host` feature (`required="false"`) | USB capture-card support (M2/M3); devices with no USB host controller run every other feature unaffected |
+| USB device permission (per-device, requested at runtime via `UsbManager`, no manifest entry) | Shown once per attached capture card before Go Live is allowed on it (both Camera2-external and `libuvc` backends) |
 
 ## Telemetry
 
@@ -52,75 +57,171 @@ the ring buffer's own policy, never surfaced as a crash. Debug logs
 (verbose diagnostic detail) are off by default and toggled on the Settings
 screen's developer section — never on by default in a release build.
 
+## USB capture cards (M2/M3)
+
+Gazer can stream from a USB Video Class (UVC) capture card in addition to
+the phone/tablet's own camera, using two Android backends:
+
+- **Camera2 external (`LENS_FACING_EXTERNAL`, M2):** primary path on Pixel 6
+  and later, Pixel Tablet, and other OEM hardware exposing an external-camera
+  HAL (`camera:uvc:<cameraId>`).
+- **`libuvc` JNI fallback (M3):** unrooted Android USB path
+  (`usb:uvc:<usbDeviceId>`) for devices without an external-camera HAL (e.g.
+  Galaxy S24, Galaxy Tab S9). Wraps `UsbDeviceConnection.getFileDescriptor()`
+  via `libusb` (`NO_DEVICE_DISCOVERY`) + `libuvc` (`DISABLE_JPEG=ON`),
+  negotiates MJPEG (preferred, decoded via `libjpeg-turbo`) with YUY2
+  fallback (decoded via `libyuv`) onto an `ANativeWindow`/`SurfaceTexture`,
+  and ships 16KB-page-aligned (`-Wl,-z,max-page-size=16384`) for `arm64-v8a`,
+  `armeabi-v7a`, and `x86_64`.
+
+**Automatic backend selection & `Force libuvc`:** when a capture card is
+attached, `SourceSelector` waits up to 3 seconds for a Camera2 external
+device to appear; if one appears, Camera2 is selected, otherwise Gazer
+automatically falls back to `libuvc`. Matching `(vendorId, productId)`
+entries are deduplicated so the source picker never lists the same card
+twice. To skip the 3-second Camera2 wait and select `libuvc` directly (for
+testing or working around an OEM external-camera HAL quirk), long-press the
+version footer in **Settings** to reveal the **Developer** section and enable
+**Force libuvc**.
+
+**Behind a feature flag:** the entire capture-card path (both Camera2-external
+and `libuvc`) is gated by `waddlebot.gazer.uvc-capture` — with the flag off,
+no capture card ever appears in the source picker, even if one is attached.
+
+**Permission prompt:** the first time you select an attached capture card
+and tap Go Live, Android shows its standard "Allow Gazer to access this USB
+device?" dialog. Unlike the camera/microphone permission prompt, this one
+has no "don't ask again" — declining it simply re-prompts the next time you
+try. If it's declined, Go Live does not start and a retry option is shown.
+
+**Audio follows video by default:** with the audio source set to
+"Automatic" (the default), selecting a capture card (Camera2 or `libuvc`)
+exposing USB Audio Class input switches audio to that USB input
+automatically; selecting the phone/tablet's own camera switches audio back
+to the phone microphone. Override this from Settings → Audio (Phone
+Microphone / USB Audio / Silence) — an explicit "USB Audio" choice falls
+back to the phone microphone if no USB audio device is currently attached,
+rather than failing Go Live outright.
+
+**Hot-plug:** attaching or detaching a capture card while Gazer is running
+updates the source picker and StatusPanel automatically. Detaching the
+card that is actively streaming stops the stream with a `usbDetached`
+error (StatusPanel + the home screen's error banner both show it);
+reconnect the card and tap Go Live again.
+
+**Orientation & StatusPanel reporting:** capture cards are always treated as
+landscape 16:9 — there is no "portrait capture card" concept, unlike the
+phone/tablet's own camera which follows the device's physical orientation at
+Go Live. While connected or streaming, StatusPanel's **UVC Capture** row
+reports the active backend (`Camera2` or `libuvc`) along with the negotiated
+format and geometry (e.g. `Streaming USB capture card (libuvc, MJPEG 1920x1080@30)`).
+
 ## Build / test / run
 
-All commands run inside the pinned toolchain container — never on the bare
-host.
+Gazer is a `penguinm` pub-workspace member (`apps/gazer/`). Workspace-wide
+gates run from the repository root (`Makefile`):
 
-```
-make mobile-toolchain          # build the toolchain image (once, or after Dockerfile changes)
-make mobile-lint                # flutter analyze + dart format --set-exit-if-changed + ktlint + Android Lint
-make mobile-test                 # coverage_gate_selftest + flutter test --coverage, gated >=90%
-make mobile-test-android          # gradle testDebugUnitTest + JaCoCo, gated >=90%
-make mobile-test-integration        # emulator (needs /dev/kvm): integration_test/ + connectedDebugAndroidTest
-make mobile-build                    # apk --split-per-abi + appbundle (debug-signed; CI's tag-gated build-signed job produces the upload-key-signed release artifact)
-make mobile-build-signed              # same as mobile-build, but requires android/key.properties and fails closed on unsigned output (local upload-key testing only)
-make mobile-security                  # osv-scanner + semgrep + gitleaks
-make mobile-telemetry-check            # OTel local-sink smoke test (logs/metrics/histograms/spans >=1)
-make mobile-codegen                     # dart run pigeon + build_runner + flutter gen-l10n (regenerate generated sources)
-make mobile-clean                        # flutter clean + gradlew clean
-make mobile-screenshots                   # docs/screenshots/gazer/ marketing set (needs /dev/kvm)
-make seed-mock-data-mobile                 # interactive: launch with mock data seeded (needs a running device)
+```bash
+make setup                  # Verify Flutter 3.44.8, dart pub get, melos bootstrap, install hooks
+make docker-build           # Build the penguinm/flutter-android:local toolchain image
+make lint                   # dart format --set-exit-if-changed . + melos exec flutter analyze --fatal-infos
+make test                   # flutter test --coverage across every workspace package
+make coverage               # make test + tooling/scripts/coverage-gate.sh (>=90% per package)
+make test-security          # gitleaks + trivy + osv-scanner + semgrep + zizmor + hadolint
+make smoke-test             # bootstrap + analyze + reference tests + telemetry-validate + check-pins + check-logging
+make test-integration       # integration_test/ across packages (requires a running Android emulator)
+make clean                  # Clean build artifacts and coverage output across the workspace
+make pre-commit             # Full gate: lint -> test-security -> smoke-test -> test -> coverage -> check-pins
+make version APP=gazer      # Apply apps/gazer/VERSION (+ epoch build) to apps/gazer/pubspec.yaml
 ```
 
-To install a debug-signed APK for manual testing on an already-running
-emulator/device:
+Gazer-scoped Dart, localization, Pigeon, C++, and Android/Kotlin commands:
 
-```
-make mobile-run CMD="flutter build apk --debug"
-adb install -r gazer/build/app/outputs/flutter-apk/app-debug.apk
+```bash
+# Dart analyze, format check, and tests (from apps/gazer/)
+cd apps/gazer && flutter analyze --fatal-infos
+cd apps/gazer && dart format --set-exit-if-changed lib/ test/
+cd apps/gazer && flutter test --coverage
+
+# Regenerate l10n after editing lib/l10n/app_en.arb (providers/models are hand-written; no build_runner)
+cd apps/gazer && flutter gen-l10n
+
+# Regenerate Pigeon Dart/Kotlin bridge sources after editing pigeons/pipeline.dart
+cd apps/gazer && dart run pigeon --input pigeons/pipeline.dart
+
+# Host C++ native unit tests + >=90% llvm-cov gate (uvc_format_negotiator + uvc_frame_decoder)
+apps/gazer/scripts/test_cpp_native.sh
+
+# Android/Kotlin unit tests, JaCoCo (>=90%), ktlint, and Android Lint (from apps/gazer/android/)
+cd apps/gazer/android && ./gradlew :app:testDebugUnitTest :app:jacocoTestReport :app:ktlintCheck :app:lint
 ```
 
-## Device matrix (M1 — phone camera only)
+To build and install a debug-signed APK for manual testing on an
+already-running emulator/device:
+
+```bash
+cd apps/gazer && flutter build apk --debug
+adb install -r apps/gazer/build/app/outputs/flutter-apk/app-debug.apk
+```
+
+## Device matrix
 
 "Camera path" below is the capture source used for the stream, not an
-on-screen preview — M1 ships no live viewfinder on any device (see the M1
+on-screen preview — no live viewfinder ships in v1 on any device (see the
 scope note above); status is surfaced via the StatusPanel instead.
 
-| Device | Camera path | Orientation | Status |
-|---|---|---|---|
-| Pixel 8 | Back/front Camera2 | Portrait + landscape | Supported |
-| Pixel 9 | Back/front Camera2 | Portrait + landscape | Supported |
-| Galaxy S24 | Back/front Camera2 | Portrait + landscape | Supported |
-| Galaxy Tab S9 | Back/front Camera2 | Portrait + landscape | Supported (two-pane layout, >=600dp) |
+| Device | Camera path | UVC capture card | Orientation | Status |
+|---|---|---|---|---|
+| Pixel 8 | Back/front Camera2 | Camera2-external (`LENS_FACING_EXTERNAL`); `libuvc` via **Force libuvc** | Portrait + landscape (card always landscape) | Supported |
+| Pixel 9 | Back/front Camera2 | Camera2-external (`LENS_FACING_EXTERNAL`); `libuvc` via **Force libuvc** | Portrait + landscape (card always landscape) | Supported |
+| Pixel Tablet | Back/front Camera2 | Camera2-external (`LENS_FACING_EXTERNAL`); `libuvc` via **Force libuvc** | Landscape primary (card always landscape) | Supported, two-pane layout (>=600dp) |
+| Galaxy S24 | Back/front Camera2 | `libuvc` JNI fallback (MJPEG / YUY2, 16KB-page aligned) | Portrait + landscape (card always landscape) | Supported |
+| Galaxy Tab S9 | Back/front Camera2 | `libuvc` JNI fallback (MJPEG / YUY2, 16KB-page aligned) | Portrait + landscape (card always landscape) | Supported, two-pane layout (>=600dp) |
 
-USB capture-card rows (Camera2-external, libuvc) are out of scope until
-M2/M3.
+See "Manual device checklist" below for the capture-card verification steps
+that cannot be automated (no CI emulator can attach a real USB device).
 
-## Release signing
+## Release signing & updates
 
-Tagging `gazer-vX.Y.Z` triggers CI's `build-signed` job, which decodes the
-upload keystore and produces the real, Play-uploadable signed APK/AAB. That
-job runs under the `gazer-release` GitHub Environment (auto-created the
-first time the workflow references it) — **one-time human step**: move the
-four `ANDROID_UPLOAD_KEY_STORE_B64` / `ANDROID_UPLOAD_KEY_STORE_PASSWORD` /
-`ANDROID_UPLOAD_KEY_ALIAS` / `ANDROID_UPLOAD_KEY_ALIAS_PASSWORD` repository
-secrets into that environment's own secret store (Settings → Environments →
-`gazer-release`) and add at least one required reviewer, so a release build
-needs human approval before it can read the signing key. Every non-tag push
-(branches, PRs) still produces a debug-signed APK/AAB from the regular
-`build` job for testing — the upload key is never decoded outside a
-`gazer-v*` tag.
+Gazer (`applicationId = io.waddlebot.gazer`, non-flavored Android release
+build) is listed in `.github/workflows/release-android.yml`'s per-app
+release allowlist (`gazer/vX.Y.Z` tag format in
+`https://github.com/penguintechinc/penguinm/releases`; see `CHANGELOG.md`
+and `docs/RELEASE.md`). The in-app update checker polls
+`penguintechinc/penguinm` GitHub Releases for `gazer/vX.Y.Z` tags and
+surfaces available updates in `StatusPanel`.
 
-## Tooling notes
+Release signing in `apps/gazer/android/app/build.gradle.kts` accepts either
+CI environment variables (`PENGUIN_ANDROID_KEYSTORE_PATH`,
+`PENGUIN_ANDROID_KEYSTORE_PASSWORD`, `PENGUIN_ANDROID_KEY_ALIAS`,
+`PENGUIN_ANDROID_KEY_PASSWORD`) or a local uncommitted
+`apps/gazer/android/key.properties` file, failing closed whenever
+`GAZER_REQUIRE_SIGNING=1` or partial signing env vars are set. Without
+signing credentials on a local non-required build, release builds fall back
+to the debug key with an explicit warning.
 
-- `mobile-security`'s semgrep step runs `--config auto`, a network-fetched
-  ruleset (tool version pinned in the Dockerfile). Usage metrics stay
-  enabled (`--metrics=on`, explicit) — semgrep 1.176.1 refuses `--metrics=off`
-  together with `--config auto` ("Cannot create auto config when metrics are
-  off. Please allow metrics or run with a specific config."). Disabling
-  metrics requires switching to a vendored/pinned rules directory, deferred
-  to M2.
+## Native modules
+
+Gazer uses native Kotlin and C++ modules solely for hardware and Android OS
+capabilities unavailable in the Flutter/Dart ecosystem (full justification
+and approved exceptions in `docs/APP_STANDARDS.md`):
+
+- **Kotlin**: RootEncoder 2.8.1 (`library` module only; `:extra-sources`
+  permanently forbidden) for MediaCodec H.264/AAC encoding and RTMP publish,
+  Camera2 `LENS_FACING_EXTERNAL` capture, `StreamService` foreground service
+  and wake lock, `AudioRecord` USB Audio Class routing, and `UsbManager`
+  permission/hot-plug bridging.
+- **C++ / JNI (`libgazer_uvc.so`)**: unrooted `libusb` 1.0.30 + `libuvc` +
+  `libjpeg-turbo` 3.2.1 + `libyuv` fallback for devices without an
+  external-camera HAL, zero PRC-origin dependencies, 16KB-page aligned across
+  `arm64-v8a`, `armeabi-v7a`, and `x86_64`, and protected by
+  `apps/gazer/android/app/proguard-rules.pro`.
+
+Dart retains all business logic (`SourceSelector`, `AudioSourceSelector`,
+`ReconnectPolicy`, settings validation, flag gating, stats aggregation);
+native code is bridge-only and covered by host `googletest` (≥90% C++ line
+coverage), JUnit 5 + JaCoCo (≥90% Kotlin line coverage), and Android
+instrumented tests.
 
 ## Troubleshooting
 
@@ -129,6 +230,46 @@ needs human approval before it can read the signing key. Every non-tag push
 | `rtmpConnectFailed` | Couldn't reach the RTMP host (timeout, refused, DNS) | URL/host/port, network reachability, firewall |
 | `rtmpAuthFailed` | Server rejected the username/password | Credentials in Settings; confirm the endpoint requires the auth you configured |
 | `cameraInUse` | Another app holds the camera | Close the other app, retry Go Live |
+| `usbPermissionDenied` | USB permission prompt was declined | Reconnect the capture card and tap Go Live again; grant the prompt this time |
+| `uvcOpenFailed` | The capture card could not be opened (`UsbDeviceConnection`/Camera2/`libuvc` failure) | Disconnect and reconnect the card, or restart the app |
+| `uvcNoUsableFormat` | No usable resolution/fps (MJPEG/YUY2 or Camera2 mode) was found on the card | Try a lower resolution/fps in Settings, or switch to the phone camera |
+| `usbDetached` | The capture card was physically removed while streaming | Reconnect the card and tap Go Live again |
+
+## Manual device checklist (M2/M3 — cannot be automated)
+
+No CI emulator can attach a real USB device, so the following require a
+physical device and a real UVC capture card (UGREEN MS2109/MS2130, AVerMedia,
+or similar):
+
+- [ ] Attach the capture card before launching Gazer — it appears in the
+      source picker on cold start.
+- [ ] Attach the capture card while Gazer is already running — it appears
+      in the picker and StatusPanel within a few seconds, with no restart.
+- [ ] Select the capture card, tap Go Live — the USB permission dialog
+      appears; accept it, confirm the stream reaches the RTMP target.
+- [ ] Repeat, but decline the permission dialog — confirm Go Live does not
+      start and a retry option is shown; tapping it re-shows the dialog.
+- [ ] While streaming from the capture card, set audio to "Automatic" with
+      a USB Audio Class-capable card attached — confirm the RTMP target
+      receives audio from the card, not the phone mic.
+- [ ] While streaming from the capture card, detach it — confirm the
+      stream stops with a `usbDetached` error shown in the home screen's
+      error banner and StatusPanel, and no crash.
+- [ ] With `waddlebot.gazer.uvc-capture` off (license server override or a
+      test tenant), confirm the capture card never appears in the picker
+      even while attached (neither Camera2 nor `libuvc`).
+- [ ] Confirm StatusPanel's UVC row shows the active backend (`Camera2` or
+      `libuvc`) and the card's negotiated format/resolution (e.g.
+      `MJPEG 1920x1080@30`) once actually streaming, not just once selected.
+- [ ] Confirm the capture card's video is landscape-oriented regardless of
+      how the phone/tablet itself is held.
+- [ ] On Galaxy S24 / Galaxy Tab S9 (no external-camera HAL): attach a
+      UGREEN or AVerMedia UVC card — after the 3-second fallback wait, confirm
+      the card appears once (no duplicate entry), streams via `libuvc`
+      (MJPEG or YUY2), and detaches cleanly mid-stream with `usbDetached`.
+- [ ] On Pixel 8/9/Tablet with **Settings → Developer → Force libuvc**
+      enabled: confirm the card selects `libuvc` immediately without waiting
+      3 seconds and streams with StatusPanel reporting `libuvc`.
 
 ## iOS
 

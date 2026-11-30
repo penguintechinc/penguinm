@@ -4,7 +4,7 @@ publish_to: 'none'
 # X.Y.Z stays pre-1.0 through M1-M3; M4 cuts the first gazer-v1.0.0 tag
 # (see spec Milestones M4). B is the epoch build number per the house
 # versioning skill -- resolved by this step, not hand-edited later.
-version: 0.1.0+1789002916
+version: 1.0.0+1795996475
 
 environment:
   sdk: '>=3.12.2 <4.0.0'

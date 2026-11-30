@@ -538,6 +538,12 @@ abstract class AppLocalizations {
   /// **'Force libuvc'**
   String get forceLibuvcLabel;
 
+  /// No description provided for @forceLibuvcSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip the 3 s Camera2 wait and use libuvc directly'**
+  String get forceLibuvcSubtitle;
+
   /// No description provided for @saveButtonLabel.
   ///
   /// In en, this message translates to:
@@ -627,6 +633,34 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No capture card connected'**
   String get statusPanelUvcNotConnectedLabel;
+
+  /// No description provided for @statusPanelUvcBackendCamera2Label.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera2'**
+  String get statusPanelUvcBackendCamera2Label;
+
+  /// No description provided for @statusPanelUvcBackendLibuvcLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'libuvc'**
+  String get statusPanelUvcBackendLibuvcLabel;
+
+  /// No description provided for @statusPanelUvcConnectedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected ({name}, {backend})'**
+  String statusPanelUvcConnectedLabel(String name, String backend);
+
+  /// No description provided for @statusPanelUvcStreamingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming {name} ({backend}, {format})'**
+  String statusPanelUvcStreamingLabel(
+    String name,
+    String backend,
+    String format,
+  );
 
   /// No description provided for @statusPanelStreamLabel.
   ///

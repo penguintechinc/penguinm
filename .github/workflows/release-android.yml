@@ -75,8 +75,15 @@ jobs:
             exit 1
           fi
 
-          echo "release-android: tag '$tag' -> app '$app'"
+          if [ "$app" = "gazer" ]; then
+            package_name="io.waddlebot.gazer"
+          else
+            package_name="io.penguintech.${app}"
+          fi
+
+          echo "release-android: tag '$tag' -> app '$app' (packageName '$package_name')"
           echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "package_name=$package_name" >> "$GITHUB_OUTPUT"
 
       - name: Verify required secrets are present
         run: |
@@ -102,9 +109,21 @@ jobs:
           echo "$PENGUIN_ANDROID_KEYSTORE_B64" | base64 -d > "$keystore_path"
           echo "PENGUIN_ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
 
-      - name: Build signed App Bundle (prod flavor)
+      - name: Build signed App Bundle
         working-directory: apps/${{ steps.tag.outputs.app }}
-        run: flutter build appbundle --release --flavor prod --dart-define-from-file=env/prod.json --obfuscate --split-debug-info=build/symbols
+        env:
+          APP: ${{ steps.tag.outputs.app }}
+        # R21: container runs as UID 1001 (no /etc/passwd entry), so pin JVM
+        # user.home to the in-container $RUNNER_TEMP mount (matching ci.yml) so
+        # Gradle wrapper dists and caches resolve to a writable directory.
+        run: |
+          set -euo pipefail
+          export JAVA_TOOL_OPTIONS="-Duser.home=$RUNNER_TEMP"
+          if [ "$APP" = "gazer" ]; then
+            GAZER_REQUIRE_SIGNING=1 flutter build appbundle --release --obfuscate --split-debug-info=build/symbols
+          else
+            flutter build appbundle --release --flavor prod --dart-define-from-file=env/prod.json --obfuscate --split-debug-info=build/symbols
+          fi
 
       - name: Locate build output
         id: artifact
@@ -113,7 +132,11 @@ jobs:
           APP: ${{ steps.tag.outputs.app }}
         run: |
           set -euo pipefail
-          aab_path="build/app/outputs/bundle/prodRelease/app-prod-release.aab"
+          if [ "$APP" = "gazer" ]; then
+            aab_path="build/app/outputs/bundle/release/app-release.aab"
+          else
+            aab_path="build/app/outputs/bundle/prodRelease/app-prod-release.aab"
+          fi
           if [ ! -f "$aab_path" ]; then
             echo "release-android: FAIL - expected AAB not found at $aab_path" >&2
             exit 1
@@ -140,7 +163,7 @@ jobs:
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PENGUIN_PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: io.penguintech.${{ steps.tag.outputs.app }}
+          packageName: ${{ steps.tag.outputs.package_name }}
           releaseFiles: ${{ steps.artifact.outputs.path }}
           track: internal
           status: completed
@@ -150,7 +173,7 @@ jobs:
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PENGUIN_PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: io.penguintech.${{ steps.tag.outputs.app }}
+          packageName: ${{ steps.tag.outputs.package_name }}
           releaseFiles: ${{ steps.artifact.outputs.path }}
           track: production
           status: completed

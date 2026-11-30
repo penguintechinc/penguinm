@@ -21,6 +21,7 @@ import io.waddlebot.gazer.pipeline.PipelineHost
 import io.waddlebot.gazer.pipeline.PipelineListener
 import io.waddlebot.gazer.pipeline.StreamService
 import io.waddlebot.gazer.pipeline.isForegroundStartRefusal
+import io.waddlebot.gazer.pipeline.sources.UsbPermissionCoordinator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ class PigeonHostApiImpl(
     private val flutterApi: GazerFlutterApi,
     private val videoDevices: () -> List<VideoDevice>,
     private val audioDevices: () -> List<AudioDevice>,
+    private val usbPermission: UsbPermissionCoordinator,
     private val mainScope: CoroutineScope = CoroutineScope(Dispatchers.Main.immediate),
     private val bindTimeoutMs: Long = DEFAULT_BIND_TIMEOUT_MS,
 ) : GazerHostApi,
@@ -125,10 +127,7 @@ class PigeonHostApiImpl(
 
     override fun listAudioDevices(): List<AudioDevice> = audioDevices()
 
-    override suspend fun requestUsbPermission(deviceId: String): Boolean {
-        // M1 lists no USB devices; always deny so Dart's UI never offers a USB source.
-        return false
-    }
+    override suspend fun requestUsbPermission(deviceId: String): Boolean = usbPermission.request(deviceId)
 
     override suspend fun prepare(config: StreamConfig): PrepareResult {
         val currentHost = host ?: awaitBoundHost()

@@ -81,6 +81,7 @@ void main() {
         policy: ReconnectPolicy(),
       ),
     ),
+    nativeEventBridgeProvider.overrideWithValue(hostApi.bridge),
     licenseClientProvider.overrideWith(
       (Ref ref) async => FakeLicenseClient(license),
     ),
@@ -493,4 +494,407 @@ void main() {
     expect(hostApi.prepareCalls.single.videoDeviceId, 'camera:front');
     expect(find.text('On (Front Camera)'), findsOneWidget);
   });
+
+  testWidgets('source picker hides a UVC device when uvc-capture flag is off', (
+    WidgetTester tester,
+  ) async {
+    hostApi.videoDevices = <VideoDevice>[
+      VideoDevice(
+        id: 'camera:back',
+        kind: VideoDeviceKind.backCamera,
+        name: 'Back Camera',
+      ),
+      VideoDevice(
+        id: 'camera:uvc:2',
+        kind: VideoDeviceKind.uvcCamera2,
+        name: 'USB capture card',
+      ),
+    ];
+    await pumpGazerApp(
+      tester,
+      overrides: overrides(
+        license: LicenseState(
+          status: LicenseStatus.valid,
+          flags: const <String, bool>{
+            'waddlebot.gazer.camera-stream': true,
+            'waddlebot.gazer.uvc-capture': false,
+            'waddlebot.gazer.adaptive-bitrate': true,
+            'waddlebot.gazer.rtmp-auth': true,
+          },
+          lastFetched: DateTime.utc(2026, 9, 14),
+          deviceId: 'test-device',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('USB capture card'), findsNothing);
+  });
+
+  testWidgets('source picker shows a UVC device when uvc-capture flag is on', (
+    WidgetTester tester,
+  ) async {
+    hostApi.videoDevices = <VideoDevice>[
+      VideoDevice(
+        id: 'camera:back',
+        kind: VideoDeviceKind.backCamera,
+        name: 'Back Camera',
+      ),
+      VideoDevice(
+        id: 'camera:uvc:2',
+        kind: VideoDeviceKind.uvcCamera2,
+        name: 'USB capture card',
+      ),
+    ];
+    await pumpGazerApp(
+      tester,
+      overrides: overrides(license: license(flagsSet: true)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('USB capture card'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Go Live with a UVC device selected requests USB permission and proceeds when granted',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.calls, contains('requestUsbPermission(camera:uvc:2)'));
+      expect(hostApi.prepareCalls, isNotEmpty);
+    },
+  );
+
+  testWidgets(
+    'Go Live with a UVC device selected shows a retry SnackBar when USB permission is denied, and Retry re-prompts',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = false;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.prepareCalls, isEmpty);
+      expect(find.text('USB permission was denied.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      hostApi.requestUsbPermissionResult = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(
+        hostApi.calls
+            .where((String c) => c == 'requestUsbPermission(camera:uvc:2)')
+            .length,
+        2,
+      );
+      expect(hostApi.prepareCalls, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'Go Live with a UVC device selected forces landscape orientation regardless of device orientation',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+        size: const Size(800, 1600),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(
+        hostApi.prepareCalls.single.orientation,
+        OutputOrientation.landscape,
+      );
+    },
+  );
+
+  testWidgets(
+    'Go Live forwards audioDevicesProvider so UVC auto audio selects audio:usb',
+    (WidgetTester tester) async {
+      hostApi
+        ..videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:uvc:2',
+            kind: VideoDeviceKind.uvcCamera2,
+            name: 'USB capture card',
+          ),
+        ]
+        ..audioDevices = <AudioDevice>[
+          AudioDevice(
+            id: 'audio:usb',
+            kind: AudioDeviceKind.usbAudio,
+            name: 'USB audio',
+          ),
+        ]
+        ..requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.prepareCalls.single.audioDeviceId, 'audio:usb');
+    },
+  );
+
+  testWidgets(
+    'hot-plugged UVC device appears in source picker when uvc-capture flag is on',
+    (WidgetTester tester) async {
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('USB capture card'), findsNothing);
+
+      final VideoDevice uvcDevice = VideoDevice(
+        id: 'camera:uvc:2',
+        kind: VideoDeviceKind.uvcCamera2,
+        name: 'USB capture card',
+      );
+      hostApi.videoDevices = <VideoDevice>[...hostApi.videoDevices, uvcDevice];
+      await tester.runAsync(() => hostApi.emitUsbAttached(uvcDevice));
+      await tester.pumpAndSettle();
+
+      expect(find.text('USB capture card'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'source picker hides a libuvc device when uvc-capture flag is off',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:back',
+          kind: VideoDeviceKind.backCamera,
+          name: 'Back Camera',
+        ),
+        VideoDevice(
+          id: 'usb:uvc:42',
+          kind: VideoDeviceKind.uvcLibuvc,
+          name: 'UGREEN HDMI',
+          vendorId: 0x534d,
+          productId: 0x2109,
+        ),
+      ];
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: LicenseState(
+            status: LicenseStatus.valid,
+            flags: const <String, bool>{
+              'waddlebot.gazer.camera-stream': true,
+              'waddlebot.gazer.uvc-capture': false,
+              'waddlebot.gazer.adaptive-bitrate': true,
+              'waddlebot.gazer.rtmp-auth': true,
+            },
+            lastFetched: DateTime.utc(2026, 9, 14),
+            deviceId: 'test-device',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('UGREEN HDMI'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Go Live with a libuvc device requests USB permission, forces landscape, and forwards USB audio',
+    (WidgetTester tester) async {
+      hostApi
+        ..videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+            vendorId: 0x534d,
+            productId: 0x2109,
+          ),
+        ]
+        ..audioDevices = <AudioDevice>[
+          AudioDevice(
+            id: 'audio:usb',
+            kind: AudioDeviceKind.usbAudio,
+            name: 'USB audio',
+          ),
+        ]
+        ..requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+        size: const Size(800, 1600),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('UGREEN HDMI'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.calls, contains('requestUsbPermission(usb:uvc:42)'));
+      expect(hostApi.prepareCalls, hasLength(1));
+      expect(hostApi.prepareCalls.single.videoDeviceId, 'usb:uvc:42');
+      expect(
+        hostApi.prepareCalls.single.orientation,
+        OutputOrientation.landscape,
+      );
+      expect(hostApi.prepareCalls.single.audioDeviceId, 'audio:usb');
+    },
+  );
+
+  testWidgets(
+    'Go Live with a libuvc device shows a retry SnackBar when USB permission is denied, and Retry re-prompts',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'usb:uvc:42',
+          kind: VideoDeviceKind.uvcLibuvc,
+          name: 'UGREEN HDMI',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = false;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('UGREEN HDMI'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.prepareCalls, isEmpty);
+      expect(find.text('USB permission was denied.'), findsOneWidget);
+
+      hostApi.requestUsbPermissionResult = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(
+        hostApi.calls
+            .where((String c) => c == 'requestUsbPermission(usb:uvc:42)')
+            .length,
+        2,
+      );
+      expect(hostApi.prepareCalls, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'hot-plugged libuvc device appears after the 3s Camera2 fallback wait',
+    (WidgetTester tester) async {
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('UGREEN HDMI'), findsNothing);
+
+      final VideoDevice libuvcDevice = VideoDevice(
+        id: 'usb:uvc:42',
+        kind: VideoDeviceKind.uvcLibuvc,
+        name: 'UGREEN HDMI',
+        vendorId: 0x534d,
+        productId: 0x2109,
+      );
+      hostApi.videoDevices = <VideoDevice>[
+        ...hostApi.videoDevices,
+        libuvcDevice,
+      ];
+      await tester.runAsync(() => hostApi.emitUsbAttached(libuvcDevice));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('UGREEN HDMI'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('UGREEN HDMI'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'forceLibuvc skips the 3s Camera2 wait and shows the libuvc device immediately on attach',
+    (WidgetTester tester) async {
+      settingsRepo = FakeSettingsRepository(
+        GazerSettings.defaults().copyWith(
+          target: const StreamTargetSettings(
+            url: 'rtmp://example.com/live/mystream',
+          ),
+          forceLibuvc: true,
+        ),
+      );
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      final VideoDevice libuvcDevice = VideoDevice(
+        id: 'usb:uvc:42',
+        kind: VideoDeviceKind.uvcLibuvc,
+        name: 'UGREEN HDMI',
+        vendorId: 0x534d,
+        productId: 0x2109,
+      );
+      hostApi.videoDevices = <VideoDevice>[
+        ...hostApi.videoDevices,
+        libuvcDevice,
+      ];
+      await tester.runAsync(() => hostApi.emitUsbAttached(libuvcDevice));
+      await tester.pumpAndSettle();
+
+      expect(find.text('UGREEN HDMI'), findsOneWidget);
+    },
+  );
 }

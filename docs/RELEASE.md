@@ -40,6 +40,8 @@ Three flavors: `dev`, `beta`, `prod`. Each has its own:
 | beta | https://myproduct.penguintech.cloud | Testing | Debug key |
 | prod | https://myproduct.app | Production | Release key (from env) |
 
+**Gazer exception (`apps/gazer`)**: Gazer is a standalone streaming client that retains its Gazer 1.0 Play Store package ID (`io.waddlebot.gazer`) and uses a single non-flavored Android release build (`GAZER_REQUIRE_SIGNING=1 flutter build appbundle --release --obfuscate --split-debug-info=build/symbols`, outputting `build/app/outputs/bundle/release/app-release.aab`) rather than `dev`/`beta`/`prod` flavors or `env/*.json`. Its Gradle config accepts both the `PENGUIN_ANDROID_KEYSTORE_*` / `PENGUIN_ANDROID_KEY_*` env vars (CI) and local `apps/gazer/android/key.properties`, failing closed whenever signing is required and credentials are incomplete.
+
 ## Building Locally
 
 ```bash
@@ -75,11 +77,11 @@ If any are missing, the build fails (safe).
 
 ### release-android.yml (On GitHub release: types: [prereleased, released], tag `<app>/vX.Y.Z`)
 
-1. **Tag parsing (fail-closed)**: the release's tag (`github.event.release.tag_name`) is parsed as `<app>/vX.Y.Z`. The app slug — everything before the first `/` — is validated against the known-app allowlist in the workflow (`penguin_reference`, `penguincloud`; grows as apps are scaffolded — `apps/gazer` is excluded until its integration lands). A tag that doesn't match the `<app>/vX.Y.Z` pattern, or names an app not on the allowlist, fails the job before any build step runs — no matrix, no fallback build.
-2. **Build**: signed AAB (`prod` flavor) for **only** the tagged app, inside the toolchain image
+1. **Tag parsing (fail-closed)**: the release's tag (`github.event.release.tag_name`) is parsed as `<app>/vX.Y.Z`. The app slug — everything before the first `/` — is validated against the known-app allowlist in the workflow (`penguin_reference`, `penguincloud`, `gazer`; grows as apps are scaffolded). A tag that doesn't match the `<app>/vX.Y.Z` pattern, or names an app not on the allowlist, fails the job before any build step runs — no matrix, no fallback build.
+2. **Build**: signed AAB (`prod` flavor for flavored apps; non-flavored release build with `GAZER_REQUIRE_SIGNING=1` for `gazer`) for **only** the tagged app, inside the toolchain image
 3. **Signing secrets**: env vars from GitHub Actions secrets (never CLI args)
 4. **Upload artifact**: AAB attached to the release
-5. **Play Store upload**:
+5. **Play Store upload** (uses `io.waddlebot.gazer` for `gazer` and `io.penguintech.<app>` for scaffolded apps):
    - **Prerelease**: upload to `internal` track (testers only)
    - **Released**: upload to `production` track (public)
 

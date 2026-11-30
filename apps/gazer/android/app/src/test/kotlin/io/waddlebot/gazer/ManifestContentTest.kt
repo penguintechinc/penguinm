@@ -13,14 +13,22 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Parses the real AndroidManifest.xml from source with a plain XML DOM parser (no Android
- * framework, no Robolectric) and asserts the M1-required permissions, the StreamService
- * foreground-service declaration, and the M1 no-USB constraint. Exists so a manifest
- * regression (missing permission, wrong service flags) fails a JVM unit test instead of only
- * surfacing at runtime on-device.
+ * framework, no Robolectric) and asserts the required permissions/features, the StreamService
+ * foreground-service declaration, and (from M2) the USB host feature + hot-plug intent-filter +
+ * device-filter resource. Exists so a manifest regression (missing permission, wrong service flags)
+ * fails a JVM unit test instead of only surfacing at runtime on-device.
  */
 class ManifestContentTest {
     companion object {
         private lateinit var document: Document
+
+        private fun newHardenedDocumentBuilderFactory(): DocumentBuilderFactory =
+            DocumentBuilderFactory.newInstance().apply {
+                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                isXIncludeAware = false
+                isExpandEntityReferences = false
+            }
 
         @BeforeAll
         @JvmStatic
@@ -30,14 +38,7 @@ class ManifestContentTest {
             // Secure-processing + no DOCTYPE: the input is our own trusted manifest, but an XML
             // parser left at its permissive defaults is exactly the shape bandit/semgrep flag, and
             // the hardening costs nothing here.
-            val factory =
-                DocumentBuilderFactory.newInstance().apply {
-                    setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-                    isXIncludeAware = false
-                    isExpandEntityReferences = false
-                }
-            document = factory.newDocumentBuilder().parse(manifestFile)
+            document = newHardenedDocumentBuilderFactory().newDocumentBuilder().parse(manifestFile)
         }
     }
 
@@ -85,12 +86,58 @@ class ManifestContentTest {
     }
 
     @Test
-    fun `declares no USB permissions or features in M1`() {
-        val names = permissionNames()
-        assertFalse(names.any { it.contains("USB", ignoreCase = true) })
-        val features = document.getElementsByTagName("uses-feature")
-        val featureNames = (0 until features.length).map { (features.item(it) as Element).getAttribute("android:name") }
-        assertFalse(featureNames.any { it.contains("usb", ignoreCase = true) })
+    fun `declares the USB host feature as not required (M2)`() {
+        val usbHost = elementNamed("uses-feature", "android.hardware.usb.host")
+        requireNotNull(usbHost) { "android.hardware.usb.host uses-feature not declared" }
+        assertFalse(usbHost.getAttribute("android:required").toBoolean())
+    }
+
+    @Test
+    fun `MainActivity declares a USB_DEVICE_ATTACHED intent-filter with a device-filter meta-data (M2)`() {
+        val activity = elementNamed("activity", ".MainActivity")
+        requireNotNull(activity) { ".MainActivity not declared in AndroidManifest.xml" }
+        val intentFilters = activity.getElementsByTagName("intent-filter")
+        val hasUsbAttachedAction =
+            (0 until intentFilters.length).any { i ->
+                val filter = intentFilters.item(i) as Element
+                val actions = filter.getElementsByTagName("action")
+                (0 until actions.length).any { j ->
+                    (actions.item(j) as Element).getAttribute("android:name") ==
+                        "android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                }
+            }
+        assertTrue(hasUsbAttachedAction, "MainActivity is missing the USB_DEVICE_ATTACHED intent-filter")
+
+        val metaData = activity.getElementsByTagName("meta-data")
+        val usbFilterMeta =
+            (0 until metaData.length)
+                .map { metaData.item(it) as Element }
+                .firstOrNull { it.getAttribute("android:name") == "android.hardware.usb.action.USB_DEVICE_ATTACHED" }
+        requireNotNull(usbFilterMeta) { "MainActivity is missing the USB_DEVICE_ATTACHED meta-data resource pointer" }
+        assertEquals("@xml/usb_device_filter", usbFilterMeta.getAttribute("android:resource"))
+    }
+
+    @Test
+    fun `declares no runtime USB permission (permission is per-device, requested at runtime via UsbManager)`() {
+        // android.permission.USB_PERMISSION does not exist as a manifest permission on Android --
+        // access is granted per-device via UsbManager.requestPermission at runtime (Task 5). This
+        // guards against a future author adding a nonexistent manifest permission by mistake.
+        assertFalse(permissionNames().any { it.contains("USB_PERMISSION") })
+    }
+
+    @Test
+    fun `usb_device_filter resource exists and declares UVC classes and known capture-card vendors (M2)`() {
+        val filterFile = File("src/main/res/xml/usb_device_filter.xml")
+        require(filterFile.exists()) { "usb_device_filter.xml not found at ${filterFile.absolutePath}" }
+        val filterDoc = newHardenedDocumentBuilderFactory().newDocumentBuilder().parse(filterFile)
+        val devices = filterDoc.getElementsByTagName("usb-device")
+        val elements = (0 until devices.length).map { devices.item(it) as Element }
+        assertTrue(elements.any { it.getAttribute("class") == "14" && it.getAttribute("subclass") == "1" })
+        assertTrue(elements.any { it.getAttribute("class") == "14" && it.getAttribute("subclass") == "2" })
+        assertTrue(elements.any { it.getAttribute("vendor-id") == "2893" })
+        assertTrue(elements.any { it.getAttribute("vendor-id") == "1817" })
+        assertTrue(elements.any { it.getAttribute("vendor-id") == "4176" })
+        assertTrue(elements.any { it.getAttribute("class") == "239" && it.getAttribute("subclass") == "2" })
     }
 
     @Test

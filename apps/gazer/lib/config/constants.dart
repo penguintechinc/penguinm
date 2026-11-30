@@ -10,7 +10,7 @@ const String kLicenseBaseUrl = 'https://license.penguintech.io/api/v2';
 
 /// GitHub Releases API endpoint polled by `UpdateChecker`.
 const String kGithubReleasesUrl =
-    'https://api.github.com/repos/penguintechinc/waddlebot/releases';
+    'https://api.github.com/repos/penguintechinc/penguinm/releases';
 
 /// Interval between license keepalive pings while the app is foregrounded.
 const Duration kLicenseKeepaliveInterval = Duration(minutes: 5);

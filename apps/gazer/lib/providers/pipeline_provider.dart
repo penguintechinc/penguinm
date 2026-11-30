@@ -13,14 +13,14 @@ import 'devices_provider.dart';
 /// provider/widget tests with a controller wired to `FakeGazerHostApi`.
 ///
 /// The real controller is built on [gazerHostApiProvider]'s [GazerHostApi]
-/// (the Pigeon default messenger) and a fresh [NativeEventBridge]. The
-/// bridge is registered with [GazerFlutterApi.setUp] so Kotlin -> Dart
+/// (the Pigeon default messenger) and the shared [nativeEventBridgeProvider].
+/// The bridge is registered with [GazerFlutterApi.setUp] so Kotlin -> Dart
 /// pushes on the real platform channel actually reach it — constructing a
-/// `NativeEventBridge` alone does not wire it to anything. Both the
-/// `setUp` registration and the bridge's own streams are torn down
-/// alongside the controller on [Ref.onDispose].
+/// `NativeEventBridge` alone does not wire it to anything. The `setUp`
+/// registration and controller are torn down on [Ref.onDispose]; disposing the
+/// shared bridge itself is owned by [nativeEventBridgeProvider].
 final pipelineControllerProvider = Provider<PipelineController>((ref) {
-  final events = NativeEventBridge();
+  final NativeEventBridge events = ref.watch(nativeEventBridgeProvider);
   GazerFlutterApi.setUp(events);
   final controller = PipelineController(
     host: ref.watch(gazerHostApiProvider),
@@ -30,7 +30,6 @@ final pipelineControllerProvider = Provider<PipelineController>((ref) {
   ref.onDispose(() {
     GazerFlutterApi.setUp(null);
     controller.dispose();
-    events.dispose();
   });
   return controller;
 });
@@ -54,6 +53,17 @@ final streamStatsProvider = StreamProvider.autoDispose<StreamStats>((
   final controller = ref.watch(pipelineControllerProvider);
   yield StreamStats.zero();
   yield* controller.stats;
+});
+
+/// Live [PrepareResult] negotiated-format stream, seeded with the
+/// controller's current value the same way [pipelineStateProvider] and
+/// [streamStatsProvider] are seeded.
+final negotiatedFormatProvider = StreamProvider.autoDispose<PrepareResult?>((
+  ref,
+) async* {
+  final controller = ref.watch(pipelineControllerProvider);
+  yield controller.currentNegotiatedFormat;
+  yield* controller.negotiatedFormat;
 });
 
 /// The [PermissionGate] HomeScreen's Go Live handler consults before ever

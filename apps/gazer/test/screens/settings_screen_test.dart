@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gazer/models/gazer_settings.dart';
 import 'package:gazer/models/license_state.dart';
 import 'package:gazer/models/quality.dart';
+import 'package:gazer/models/stream_target_settings.dart';
 import 'package:gazer/providers/connectivity_provider.dart';
 import 'package:gazer/providers/devices_provider.dart';
 import 'package:gazer/providers/license_provider.dart';
@@ -352,6 +353,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('forceLibuvcSwitch')), findsOneWidget);
+      expect(find.text('Force libuvc'), findsOneWidget);
+      expect(
+        find.text('Skip the 3 s Camera2 wait and use libuvc directly'),
+        findsOneWidget,
+      );
       final SwitchListTile forceSwitch = tester.widget(
         find.byKey(const Key('forceLibuvcSwitch')),
       );
@@ -373,6 +379,35 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
       expect(settingsRepo.saved.last.forceLibuvc, isTrue);
+    },
+  );
+
+  testWidgets(
+    'forceLibuvc switch loads an already-enabled setting and saves disabling it',
+    (WidgetTester tester) async {
+      settingsRepo = FakeSettingsRepository(
+        GazerSettings.defaults().copyWith(
+          target: const StreamTargetSettings(
+            url: 'rtmp://example.com/live/mystream',
+          ),
+          forceLibuvc: true,
+        ),
+      );
+      await pumpSettings(tester);
+      await tester.longPress(find.byKey(const Key('versionFooter')));
+      await tester.pumpAndSettle();
+
+      final SwitchListTile initial = tester.widget(
+        find.byKey(const Key('forceLibuvcSwitch')),
+      );
+      expect(initial.value, isTrue);
+
+      await tester.tap(find.byKey(const Key('forceLibuvcSwitch')));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(settingsRepo.saved.last.forceLibuvc, isFalse);
     },
   );
 

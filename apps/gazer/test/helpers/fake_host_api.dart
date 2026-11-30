@@ -7,14 +7,12 @@ import 'package:gazer/services/native_event_bridge.dart';
 /// Test double for [GazerHostApi] that records every call it receives.
 ///
 /// Also owns a paired [bridge] (a [NativeEventBridge]) and `emitState`/
-/// `emitStats` helpers, so widget/provider tests can drive native-side
-/// push events without touching a real Pigeon channel. To wire this up,
-/// construct the [PipelineController] under test with `events:
-/// fake.bridge` (see Task 12's `pipelineControllerProvider` test) and
-/// override `pipelineControllerProvider.overrideWithValue(controller)` —
-/// `gazerHostApiProvider.overrideWithValue(fake)` alone does not connect
-/// the two, since production `pipelineControllerProvider` constructs its
-/// own internal `NativeEventBridge()`.
+/// `emitStats`/`emitUsbAttached`/`emitUsbDetached` helpers, so widget/provider
+/// tests can drive native-side push events (including M2 `camera:uvc:*` and M3
+/// `usb:uvc:*` hot-plug) without touching a real Pigeon channel. To wire this
+/// up, override `nativeEventBridgeProvider.overrideWithValue(fake.bridge)`
+/// (and/or construct the [PipelineController] under test with `events:
+/// fake.bridge` and override `pipelineControllerProvider`).
 ///
 /// `GazerHostApi` is a concrete Pigeon-generated class (its methods talk to
 /// a real platform channel), not an abstract interface, so `implements`
@@ -82,6 +80,10 @@ class FakeGazerHostApi implements GazerHostApi {
   /// Value [listAudioDevices] returns; empty by default.
   List<AudioDevice> audioDevices = <AudioDevice>[];
 
+  /// Value [requestUsbPermission] returns; `true` by default so a widget test
+  /// exercising a UVC Go Live flow does not have to opt in to the happy path.
+  bool requestUsbPermissionResult = true;
+
   /// Paired event bridge — see the class doc for how tests wire this to
   /// the `PipelineController` under test.
   final NativeEventBridge bridge = NativeEventBridge();
@@ -107,6 +109,20 @@ class FakeGazerHostApi implements GazerHostApi {
     await Future<void>.delayed(Duration.zero);
   }
 
+  /// Pushes a UVC device attach event into [bridge], then yields one
+  /// microtask so listeners observe it before the caller continues.
+  Future<void> emitUsbAttached(VideoDevice device) async {
+    bridge.onUsbAttached(device);
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  /// Pushes a UVC device detach event into [bridge], then yields one
+  /// microtask so listeners observe it before the caller continues.
+  Future<void> emitUsbDetached(String deviceId) async {
+    bridge.onUsbDetached(deviceId);
+    await Future<void>.delayed(Duration.zero);
+  }
+
   @override
   Future<List<VideoDevice>> listVideoDevices() async {
     calls.add('listVideoDevices');
@@ -122,7 +138,7 @@ class FakeGazerHostApi implements GazerHostApi {
   @override
   Future<bool> requestUsbPermission(String deviceId) async {
     calls.add('requestUsbPermission($deviceId)');
-    return false;
+    return requestUsbPermissionResult;
   }
 
   @override
