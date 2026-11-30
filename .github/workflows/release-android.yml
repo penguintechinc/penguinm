@@ -11,6 +11,9 @@ jobs:
   release:
     name: release (${{ github.event.release.tag_name }})
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     # UID 1001:GID 0 matches the GitHub-hosted runner's ownership of
     # $GITHUB_WORKSPACE (uid 1001); T8 makes the image's /opt/flutter,
     # Android SDK dir, and appuser (uid 1000) home group-0 writable, so
