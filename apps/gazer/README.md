@@ -4,8 +4,10 @@ Live-streaming client for Android phones and tablets. Streams the device's
 back or front camera — or an attached USB Video Class (UVC) capture card via
 Camera2's `LENS_FACING_EXTERNAL` path (M2) or the `libuvc` JNI fallback (M3)
 — to an RTMP endpoint (H.264 + AAC, adaptive bitrate, automatic reconnect).
-Standalone — no WaddleBot login; you supply the RTMP URL/key/auth.
-**`rtmps://` targets are rejected in M1–M3** — the encoder library validates
+Standalone by default — no login is required; supply any RTMP URL/key/auth
+manually, or optionally sign in to Waddles (gated behind
+`waddlebot.gazer.waddles-login`) to pull your community streaming endpoints
+prefiltered by protocol. **`rtmps://` targets are rejected in M1–M3** — the encoder library validates
 the server's certificate chain but cannot verify its TLS hostname, so an
 `rtmps://` publish would accept any chain-valid certificate for any name;
 use `rtmp://`, with RTMPS planned for a later milestone.
@@ -24,6 +26,7 @@ target and the app's own StatusPanel, not a live viewfinder.
 | View cached license/flag status | Yes (last-fetched shown) | Yes |
 | First-ever flag fetch (fresh install) | No — Go Live stays disabled until one succeeds | Yes |
 | Go Live / stream to an RTMP endpoint | No (network required) | Yes |
+| Sign in to Waddles / fetch destinations | No (network required) | Yes |
 | Update-available check | No (silently skipped) | Yes |
 | View last stream stats from this session | Yes | Yes |
 
@@ -115,6 +118,74 @@ phone/tablet's own camera which follows the device's physical orientation at
 Go Live. While connected or streaming, StatusPanel's **UVC Capture** row
 reports the active backend (`Camera2` or `libuvc`) along with the negotiated
 format and geometry (e.g. `Streaming USB capture card (libuvc, MJPEG 1920x1080@30)`).
+
+### USB 2.0 & USB 3.0 Capture Card Support
+
+- **USB 2.0 (High-Speed) & USB 3.0 (SuperSpeed):** both USB 2.0 and USB 3.0
+  UVC-compliant capture cards are supported on both the Camera2 External and
+  `libuvc` backends. The `libuvc` bridge tunes `LIBUVC_NUM_TRANSFER_BUFS=16`
+  so SuperSpeed isochronous/bulk transfers stay safely within Android's
+  16 MB kernel `usbfs_memory_mb` cap.
+- **Supported pixel formats:** **MJPEG** (preferred, hardware/TurboJPEG
+  decode) and **YUY2** (uncompressed fallback via `libyuv`).
+- **Unsupported cards & modes:**
+  - Proprietary non-UVC capture cards that do not advertise USB Video Class
+    (class `14` / `USB_CLASS_VIDEO`) cannot be enumerated.
+  - Capture modes that expose **NV12-only**, **10-bit HDR (P010)**, or
+    **H.264-over-UVC** without an MJPEG or YUY2 descriptor fail format
+    negotiation cleanly with `uvcNoUsableFormat`.
+- **Cable bandwidth & power draw:**
+  - Plugging a USB 3.0 card through a USB 2.0 cable steps the link down to
+    High-Speed (480 Mbps), where uncompressed YUY2 at 1080p60 exceeds USB 2.0
+    bandwidth; use a certified USB 3.0/SuperSpeed data cable or select a lower
+    resolution/fps (or MJPEG mode) in Settings.
+  - High-draw USB 3.0 capture cards can brown out phone USB-C OTG ports
+    (causing `uvcOpenFailed` or spontaneous `usbDetached` events); connect
+    them through a **powered USB-C hub** with a short USB 3.0 cable.
+
+## Optional Login to Waddles
+
+Gazer works completely standalone with manually entered RTMP target settings.
+When the `waddlebot.gazer.waddles-login` PostHog feature flag is enabled, an
+optional **Login to Waddles** / **Waddles Destinations** flow becomes available
+on the Home screen and at the top of **Settings → Stream Target**:
+
+- **Server presets & TLS:** defaults to `https://waddles.app` with quick
+  presets for Beta (`https://waddles.penguintech.cloud`) and Alpha
+  (`https://waddles-alpha.penguintech.cloud:8443`). Bare hostnames without a
+  scheme default to `https://` automatically; server URLs must use `https://`
+  (explicit loopback `http://10.0.2.2`, `http://127.0.0.1`, or
+  `http://localhost` is allowed for local development only).
+- **Protocol prefiltering:** pulls your Waddles community streaming endpoints
+  (RTMP/RTMPS broadcast ingest + WHIP/WHEP voice/call room endpoints) and
+  prefilters by supported publish protocol (**RTMP**) by default
+  (`Supported (RTMP)`, `RTMP`, `RTMPS`, `WHIP`, `WHEP`, `SRT`, `All`).
+  Supported `RTMP` endpoints offer one-tap selection; `RTMPS` ("TLS check
+  pending" per R40), `WHIP`/`SRT` ("Not yet supported"), and `WHEP`
+  ("Playback only") remain clearly labelled and disabled.
+- **Key management:** admins/owners can optionally mint a missing stream key
+  (**Create Key**) or rotate an existing one (**Rotate Key**, gated behind an
+  explicit destructive confirmation dialog) without ever leaving Gazer.
+- **Security & PII hygiene:** Waddles auth tokens and server URLs are stored
+  only in `FlutterSecureStorage` (never `SharedPreferences`), password inputs
+  are masked by default with a reveal toggle, and email/password/JWT/stream
+  keys are never written to `GazerLog` or OpenTelemetry attributes.
+
+## Live Output Preview
+
+When the `waddlebot.gazer.preview` PostHog feature flag is enabled (OFF by
+default), HomeScreen displays a dedicated **Output Preview** card (*"Exact
+feed sent to destination"*) with **Show/Hide** and **Expand** controls:
+
+- **Additive second render surface:** never opens a competing camera while
+  idle and never uses `PlatformView`/`AndroidView`. While a stream session is
+  active, Gazer attaches a Flutter `Texture` (`SurfaceTextureEntry`) directly
+  to the active `StreamService` GL encoder output via Pigeon
+  (`attachPreview`/`detachPreview`).
+- **Stream-safe by design:** preview attach/detach is defensive and isolated
+  — toggling preview off, expanding/closing it, or encountering an attach
+  failure (*"Preview unavailable — your stream is unaffected."*) never stops
+  or interrupts the live RTMP stream.
 
 ## Build / test / run
 

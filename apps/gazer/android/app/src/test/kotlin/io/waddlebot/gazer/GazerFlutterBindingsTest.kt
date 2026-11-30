@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.embedding.engine.renderer.FlutterRenderer
 import io.flutter.plugin.common.BinaryMessenger
 import io.mockk.every
 import io.mockk.mockk
@@ -42,8 +43,10 @@ class GazerFlutterBindingsTest {
         val messenger = mockk<BinaryMessenger>(relaxed = true)
         val dartExecutor = mockk<DartExecutor>(relaxed = true)
         every { dartExecutor.binaryMessenger } returns messenger
+        val renderer = mockk<FlutterRenderer>(relaxed = true)
         val flutterEngine = mockk<FlutterEngine>(relaxed = true)
         every { flutterEngine.dartExecutor } returns dartExecutor
+        every { flutterEngine.renderer } returns renderer
         return flutterEngine
     }
 
@@ -59,6 +62,7 @@ class GazerFlutterBindingsTest {
         verify { context.getSystemService(Context.AUDIO_SERVICE) }
         verify { context.registerReceiver(any(), any()) }
         verify { flutterEngine.dartExecutor }
+        verify { flutterEngine.renderer }
 
         GazerFlutterBindings.uninstall(flutterEngine)
     }

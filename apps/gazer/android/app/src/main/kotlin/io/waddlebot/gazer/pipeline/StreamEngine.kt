@@ -1,6 +1,7 @@
 package io.waddlebot.gazer.pipeline
 
 import android.content.Context
+import android.view.Surface
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.AudioSource
 import com.pedro.encoder.input.sources.video.VideoSource
@@ -52,6 +53,22 @@ interface StreamEngine {
     fun droppedVideoFrames(): Long
 
     fun hasCongestion(percentUsed: Float): Boolean
+
+    /**
+     * Attaches [surface] (sized [width]x[height]) as an additive GL preview render target without
+     * disrupting an active stream. Returns true on success, false on any failure; never throws.
+     */
+    fun attachPreviewSurface(
+        surface: Surface,
+        width: Int,
+        height: Int,
+    ): Boolean
+
+    /**
+     * Detaches [surface] from the GL preview output without stopping the video source or active
+     * stream. Idempotent; never throws.
+     */
+    fun detachPreviewSurface(surface: Surface)
 
     fun release()
 }
@@ -132,6 +149,40 @@ class RootEncoderEngine(
     override fun droppedVideoFrames(): Long = stream.getStreamClient().getDroppedVideoFrames()
 
     override fun hasCongestion(percentUsed: Float): Boolean = stream.getStreamClient().hasCongestion(percentUsed)
+
+    override fun attachPreviewSurface(
+        surface: Surface,
+        width: Int,
+        height: Int,
+    ): Boolean =
+        runCatching {
+            if (!surface.isValid || width <= 0 || height <= 0) return false
+            if (stream.isOnPreview) {
+                // Swap the preview surface in place without tripping StreamBase.startPreview's
+                // "Preview already started" IllegalStateException or restarting sources.
+                stream.getGlInterface().attachPreview(surface)
+                stream.getGlInterface().setPreviewResolution(width, height)
+            } else {
+                // Verified (RootEncoder 2.8.1 StreamBase.startPreview bytecode): sets
+                // isOnPreview=true, starts glInterface/videoSource only if not already running
+                // (safe in READY, non-disruptive in CONNECTING/STREAMING), attaches
+                // surfaceManagerPreview, and automatically inherits stream orientation.
+                stream.startPreview(surface, width, height)
+            }
+            true
+        }.getOrElse { false }
+
+    override fun detachPreviewSurface(surface: Surface) {
+        runCatching {
+            if (stream.isOnPreview) {
+                // Verified (RootEncoder 2.8.1 StreamBase.stopPreview(false) bytecode): clears
+                // isOnPreview and calls glInterface.deAttachPreview(); while isStreaming is true
+                // it skips videoSource.stop() and glInterface.stop(), leaving the live stream
+                // completely unaffected.
+                stream.stopPreview(false)
+            }
+        }
+    }
 
     override fun release() {
         stream.release()

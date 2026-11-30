@@ -12,6 +12,8 @@ import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.waddlebot.gazer.pigeon.GazerFlutterApi
 import io.waddlebot.gazer.pigeon.GazerHostApi
+import io.waddlebot.gazer.pipeline.AndroidPreviewTextureFactory
+import io.waddlebot.gazer.pipeline.PreviewTextureManager
 import io.waddlebot.gazer.pipeline.sources.AndroidAudioInputDevices
 import io.waddlebot.gazer.pipeline.sources.AndroidUsbDevicesGateway
 import io.waddlebot.gazer.pipeline.sources.AudioSourceFactory
@@ -108,6 +110,7 @@ object GazerFlutterBindings {
                 unregisterReceiver = receiverRegistrar::unregister,
             )
 
+        val previewTextures = PreviewTextureManager(AndroidPreviewTextureFactory(flutterEngine.renderer))
         val impl =
             PigeonHostApiImpl(
                 context = context,
@@ -115,6 +118,7 @@ object GazerFlutterBindings {
                 videoDevices = { videoSourceFactory.list() },
                 audioDevices = { audioSourceFactory.list() },
                 usbPermission = usbPermission,
+                previewTextures = previewTextures,
             )
         activeImpl = impl
         GazerHostApi.setUp(messenger, impl)

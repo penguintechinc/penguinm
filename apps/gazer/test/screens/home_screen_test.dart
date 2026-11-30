@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gazer/models/gazer_settings.dart';
 import 'package:gazer/models/license_state.dart';
 import 'package:gazer/models/stream_target_settings.dart';
+import 'package:gazer/models/streaming_destination.dart';
 import 'package:gazer/pigeon/pipeline.g.dart';
 import 'package:gazer/providers/connectivity_provider.dart';
 import 'package:gazer/providers/devices_provider.dart';
@@ -16,10 +17,14 @@ import 'package:gazer/providers/pipeline_provider.dart';
 import 'package:gazer/providers/settings_provider.dart';
 import 'package:gazer/providers/telemetry_provider.dart';
 import 'package:gazer/providers/update_provider.dart';
+import 'package:gazer/providers/waddles_provider.dart';
 import 'package:gazer/services/permission_gate.dart';
 import 'package:gazer/services/pipeline_controller.dart';
 import 'package:gazer/services/reconnect_policy.dart';
+import 'package:gazer/services/waddles_client.dart';
+import 'package:gazer/services/waddles_session_store.dart';
 import 'package:gazer/telemetry/telemetry_config.dart';
+import 'package:http/http.dart' as http;
 
 import '../helpers/fake_host_api.dart';
 import '../helpers/fakes.dart';
@@ -29,13 +34,19 @@ void main() {
   late FakeGazerHostApi hostApi;
   late FakeSettingsRepository settingsRepo;
 
-  LicenseState license({required bool flagsSet}) => LicenseState(
+  LicenseState license({
+    required bool flagsSet,
+    bool waddlesLogin = false,
+    bool preview = false,
+  }) => LicenseState(
     status: LicenseStatus.valid,
     flags: <String, bool>{
       'waddlebot.gazer.camera-stream': flagsSet,
       'waddlebot.gazer.uvc-capture': flagsSet,
       'waddlebot.gazer.adaptive-bitrate': flagsSet,
       'waddlebot.gazer.rtmp-auth': flagsSet,
+      'waddlebot.gazer.waddles-login': waddlesLogin,
+      'waddlebot.gazer.preview': preview,
     },
     lastFetched: flagsSet ? DateTime.utc(2026, 9, 7) : null,
     deviceId: 'test-device',
@@ -67,9 +78,15 @@ void main() {
   List<Override> overrides({
     required LicenseState license,
     PermissionGate? permissionGate,
+    WaddlesSessionStore? waddlesStore,
+    WaddlesClient? waddlesClient,
   }) => <Override>[
     settingsRepositoryProvider.overrideWithValue(settingsRepo),
     gazerHostApiProvider.overrideWithValue(hostApi),
+    if (waddlesStore != null)
+      waddlesSessionStoreProvider.overrideWithValue(waddlesStore),
+    if (waddlesClient != null)
+      waddlesClientProvider.overrideWithValue(waddlesClient),
     // Wires hostApi.bridge into the controller under test so
     // hostApi.emitState(...) below actually reaches pipelineStateProvider
     // — see Task 11's FakeGazerHostApi doc (overriding gazerHostApiProvider
@@ -897,4 +914,224 @@ void main() {
       expect(find.text('UGREEN HDMI'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Waddles Destinations button is hidden when waddles-login flag is off',
+    (WidgetTester tester) async {
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: license(flagsSet: true, waddlesLogin: false),
+        ),
+      );
+      expect(find.byKey(const Key('waddlesDestinationsButton')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Waddles Destinations button opens sheet, saves target, and reminds to set key when empty',
+    (WidgetTester tester) async {
+      final _HomeWaddlesStore store = _HomeWaddlesStore(
+        const WaddlesSession(
+          serverUrl: 'https://waddles.app',
+          token: 'jwt',
+          userId: 'u1',
+          displayName: 'alice',
+        ),
+      );
+      final _HomeWaddlesClient client =
+          _HomeWaddlesClient(const <WaddlesDestination>[
+            WaddlesDestination(
+              id: 'dest-1',
+              communityId: 'c1',
+              communityName: 'Penguin Community',
+              label: 'Main Broadcast',
+              protocol: StreamingProtocol.rtmp,
+              url: 'rtmp://ingest.waddles.app/live',
+              kind: WaddlesEndpointKind.broadcastIngest,
+              streamKeySet: true,
+              enabled: true,
+              canManageKey: false,
+            ),
+          ]);
+
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: license(flagsSet: true, waddlesLogin: true),
+          waddlesStore: store,
+          waddlesClient: client,
+        ),
+      );
+      expect(
+        find.byKey(const Key('waddlesDestinationsButton')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('waddlesDestinationsButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+
+      expect(
+        settingsRepo.saved.last.target.url,
+        'rtmp://ingest.waddles.app/live',
+      );
+      expect(
+        find.text(
+          'Target set to Main Broadcast. Set or create a stream key in Settings before going live.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Waddles Destinations saves cleanly with confirmation when stream key already set, and surfaces save errors',
+    (WidgetTester tester) async {
+      settingsRepo = FakeSettingsRepository(
+        GazerSettings.defaults().copyWith(
+          target: const StreamTargetSettings(
+            url: 'rtmp://example.com/live',
+            streamKey: 'existing-key',
+          ),
+        ),
+      );
+      final _HomeWaddlesStore store = _HomeWaddlesStore(
+        const WaddlesSession(
+          serverUrl: 'https://waddles.app',
+          token: 'jwt',
+          userId: 'u1',
+          displayName: 'alice',
+        ),
+      );
+      final _HomeWaddlesClient client =
+          _HomeWaddlesClient(const <WaddlesDestination>[
+            WaddlesDestination(
+              id: 'dest-1',
+              communityId: 'c1',
+              communityName: 'Penguin Community',
+              label: 'Main Broadcast',
+              protocol: StreamingProtocol.rtmp,
+              url: 'rtmp://ingest.waddles.app/live',
+              kind: WaddlesEndpointKind.broadcastIngest,
+              streamKeySet: true,
+              enabled: true,
+              canManageKey: false,
+            ),
+          ]);
+
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: license(flagsSet: true, waddlesLogin: true),
+          waddlesStore: store,
+          waddlesClient: client,
+        ),
+      );
+      await tester.tap(find.byKey(const Key('waddlesDestinationsButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Target set to Main Broadcast.'), findsOneWidget);
+
+      settingsRepo.saveError = StateError('disk full');
+      await tester.tap(find.byKey(const Key('waddlesDestinationsButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Could not apply the selected destination. Please try again.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('OutputPreviewCard is hidden when preview flag is off', (
+    WidgetTester tester,
+  ) async {
+    await pumpGazerApp(
+      tester,
+      overrides: overrides(license: license(flagsSet: true, preview: false)),
+    );
+    expect(find.byKey(const Key('outputPreviewCard')), findsNothing);
+    expect(hostApi.attachPreviewCalls, isEmpty);
+  });
+
+  testWidgets(
+    'OutputPreviewCard shows idle placeholder before Go Live and attaches texture while streaming when preview flag is on',
+    (WidgetTester tester) async {
+      hostApi.attachPreviewResult = 73;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true, preview: true)),
+      );
+      expect(find.byKey(const Key('outputPreviewCard')), findsOneWidget);
+      expect(
+        find.byKey(const Key('outputPreviewIdlePlaceholder')),
+        findsOneWidget,
+      );
+      expect(hostApi.attachPreviewCalls, isEmpty);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Go Live'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => hostApi.emitState(NativePipelineState.streaming),
+      );
+      await tester.pumpAndSettle();
+
+      expect(hostApi.attachPreviewCalls, isNotEmpty);
+      final Texture texture = tester.widget<Texture>(
+        find.byKey(const Key('outputPreviewTexture')),
+      );
+      expect(texture.textureId, 73);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+      await tester.pumpAndSettle();
+      expect(hostApi.detachPreviewCalls, greaterThanOrEqualTo(1));
+      expect(
+        find.byKey(const Key('outputPreviewIdlePlaceholder')),
+        findsOneWidget,
+      );
+    },
+  );
+}
+
+class _HomeWaddlesStore implements WaddlesSessionStore {
+  _HomeWaddlesStore(this.session);
+  WaddlesSession? session;
+
+  @override
+  Future<WaddlesSession?> read() async => session;
+
+  @override
+  Future<void> save(WaddlesSession value) async {
+    session = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    session = null;
+  }
+}
+
+class _HomeWaddlesClient extends WaddlesClient {
+  _HomeWaddlesClient(this.destinations) : super(client: _HomeNoopHttpClient());
+
+  final List<WaddlesDestination> destinations;
+
+  @override
+  Future<List<WaddlesDestination>> fetchDestinations(
+    WaddlesSession session,
+  ) async => destinations;
+}
+
+class _HomeNoopHttpClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    throw UnimplementedError('unexpected HTTP call');
+  }
 }

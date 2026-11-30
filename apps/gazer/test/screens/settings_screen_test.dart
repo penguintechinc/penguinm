@@ -8,14 +8,20 @@ import 'package:gazer/models/gazer_settings.dart';
 import 'package:gazer/models/license_state.dart';
 import 'package:gazer/models/quality.dart';
 import 'package:gazer/models/stream_target_settings.dart';
+import 'package:gazer/models/streaming_destination.dart';
 import 'package:gazer/providers/connectivity_provider.dart';
 import 'package:gazer/providers/devices_provider.dart';
 import 'package:gazer/providers/license_provider.dart';
 import 'package:gazer/providers/settings_provider.dart';
 import 'package:gazer/providers/telemetry_provider.dart';
 import 'package:gazer/providers/update_provider.dart';
+import 'package:gazer/providers/waddles_provider.dart';
+import 'package:gazer/screens/settings_screen.dart';
 import 'package:gazer/services/gazer_log.dart';
+import 'package:gazer/services/waddles_client.dart';
+import 'package:gazer/services/waddles_session_store.dart';
 import 'package:gazer/telemetry/telemetry_config.dart';
+import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/fake_host_api.dart';
@@ -43,6 +49,9 @@ void main() {
   List<Override> overrides({
     bool rtmpAuthEnabled = true,
     bool adaptiveBitrateEnabled = true,
+    bool waddlesLoginEnabled = false,
+    WaddlesSessionStore? waddlesStore,
+    WaddlesClient? waddlesClient,
   }) => <Override>[
     settingsRepositoryProvider.overrideWithValue(settingsRepo),
     gazerHostApiProvider.overrideWithValue(FakeGazerHostApi()),
@@ -55,12 +64,17 @@ void main() {
             'waddlebot.gazer.uvc-capture': true,
             'waddlebot.gazer.adaptive-bitrate': adaptiveBitrateEnabled,
             'waddlebot.gazer.rtmp-auth': rtmpAuthEnabled,
+            'waddlebot.gazer.waddles-login': waddlesLoginEnabled,
           },
           lastFetched: DateTime.utc(2026, 9, 7),
           deviceId: 'test-device',
         ),
       ),
     ),
+    if (waddlesStore != null)
+      waddlesSessionStoreProvider.overrideWithValue(waddlesStore),
+    if (waddlesClient != null)
+      waddlesClientProvider.overrideWithValue(waddlesClient),
     isOnlineProvider.overrideWith((Ref ref) => Stream<bool>.value(true)),
     updateCheckerProvider.overrideWith(
       (Ref ref) async => FakeUpdateChecker(null),
@@ -99,6 +113,9 @@ void main() {
     WidgetTester tester, {
     bool rtmpAuthEnabled = true,
     bool adaptiveBitrateEnabled = true,
+    bool waddlesLoginEnabled = false,
+    WaddlesSessionStore? waddlesStore,
+    WaddlesClient? waddlesClient,
     Size size = const Size(800, 1600),
   }) async {
     // Default 800x600 test viewport is shorter than this form (Save ends
@@ -109,6 +126,9 @@ void main() {
       overrides: overrides(
         rtmpAuthEnabled: rtmpAuthEnabled,
         adaptiveBitrateEnabled: adaptiveBitrateEnabled,
+        waddlesLoginEnabled: waddlesLoginEnabled,
+        waddlesStore: waddlesStore,
+        waddlesClient: waddlesClient,
       ),
       size: size,
     );
@@ -605,4 +625,140 @@ void main() {
       expect(usernameField().obscureText, isFalse);
     },
   );
+
+  testWidgets(
+    'Waddles destinations section is hidden when waddles-login flag is off',
+    (WidgetTester tester) async {
+      await pumpSettings(tester, waddlesLoginEnabled: false);
+      expect(find.byKey(const Key('waddlesSignedOutCard')), findsNothing);
+      expect(find.byKey(const Key('waddlesSignedInCard')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'selecting a Waddles destination in Settings fills RTMP URL and minted key',
+    (WidgetTester tester) async {
+      final _InMemoryWaddlesStore store = _InMemoryWaddlesStore(
+        const WaddlesSession(
+          serverUrl: 'https://waddles.app',
+          token: 'jwt',
+          userId: 'u1',
+          displayName: 'alice',
+        ),
+      );
+      final _StubWaddlesClient client = _StubWaddlesClient(
+        destinations: const <WaddlesDestination>[
+          WaddlesDestination(
+            id: 'dest-1',
+            communityId: 'c1',
+            communityName: 'Penguin Community',
+            label: 'Main Broadcast',
+            protocol: StreamingProtocol.rtmp,
+            url: 'rtmp://ingest.waddles.app/live',
+            kind: WaddlesEndpointKind.broadcastIngest,
+            streamKeySet: false,
+            enabled: true,
+            canManageKey: true,
+          ),
+        ],
+      );
+      await pumpSettings(
+        tester,
+        waddlesLoginEnabled: true,
+        waddlesStore: store,
+        waddlesClient: client,
+      );
+
+      expect(find.text('Main Broadcast'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+
+      final TextField urlField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(const Key('targetUrlField')),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(urlField.controller!.text, 'rtmp://ingest.waddles.app/live');
+
+      await tester.tap(find.byKey(const Key('waddlesKeyAction_dest-1')));
+      await tester.pumpAndSettle();
+      final TextField keyField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(const Key('streamKeyField')),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(keyField.controller!.text, 'wbsk_minted_9999');
+    },
+  );
+
+  testWidgets(
+    'wraps scrollable body in SafeArea(top: false) with >=48dp bottom clearance for rounded corners',
+    (WidgetTester tester) async {
+      await pumpSettings(tester);
+
+      final Finder scrollFinder = find.byKey(const Key('settingsScrollView'));
+      expect(scrollFinder, findsOneWidget);
+
+      final SafeArea safeArea = tester.widget<SafeArea>(
+        find.ancestor(of: scrollFinder, matching: find.byType(SafeArea)).first,
+      );
+      expect(safeArea.top, isFalse);
+      expect(safeArea.bottom, isTrue);
+
+      final SingleChildScrollView scrollView = tester
+          .widget<SingleChildScrollView>(scrollFinder);
+      final EdgeInsets padding = scrollView.padding! as EdgeInsets;
+      expect(padding.bottom, greaterThanOrEqualTo(48));
+      expect(padding.bottom, 16 + kRoundedCornerBottomBuffer);
+    },
+  );
+}
+
+class _InMemoryWaddlesStore implements WaddlesSessionStore {
+  _InMemoryWaddlesStore([this.session]);
+  WaddlesSession? session;
+
+  @override
+  Future<WaddlesSession?> read() async => session;
+
+  @override
+  Future<void> save(WaddlesSession value) async {
+    session = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    session = null;
+  }
+}
+
+class _StubWaddlesClient extends WaddlesClient {
+  _StubWaddlesClient({required this.destinations})
+    : super(client: _NoopHttpClient());
+
+  final List<WaddlesDestination> destinations;
+
+  @override
+  Future<List<WaddlesDestination>> fetchDestinations(
+    WaddlesSession session,
+  ) async => destinations;
+
+  @override
+  Future<WaddlesKeyMintResult> createOrRotateStreamKey({
+    required WaddlesSession session,
+    required WaddlesDestination destination,
+    required bool rotate,
+  }) async => WaddlesKeyMintResult(
+    destination: destination.copyWith(streamKeySet: true),
+    streamKey: 'wbsk_minted_9999',
+  );
+}
+
+class _NoopHttpClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    throw UnimplementedError('unexpected HTTP call');
+  }
 }

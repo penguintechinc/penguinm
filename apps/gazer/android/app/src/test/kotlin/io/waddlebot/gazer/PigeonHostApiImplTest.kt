@@ -10,6 +10,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import io.waddlebot.gazer.pigeon.AudioDevice
 import io.waddlebot.gazer.pigeon.AudioDeviceKind
 import io.waddlebot.gazer.pigeon.GazerErrorCode
@@ -24,6 +25,7 @@ import io.waddlebot.gazer.pigeon.VideoDevice
 import io.waddlebot.gazer.pigeon.VideoDeviceKind
 import io.waddlebot.gazer.pipeline.GazerPipeline
 import io.waddlebot.gazer.pipeline.PipelineHost
+import io.waddlebot.gazer.pipeline.PreviewTextureManager
 import io.waddlebot.gazer.pipeline.StreamService
 import io.waddlebot.gazer.pipeline.sources.UsbPermissionCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +78,7 @@ class PigeonHostApiImplTest {
 
     private fun buildImpl(
         usbPermission: UsbPermissionCoordinator = mockk(relaxed = true),
+        previewTextures: PreviewTextureManager? = null,
         bindTimeoutMs: Long = PigeonHostApiImpl.DEFAULT_BIND_TIMEOUT_MS,
     ): PigeonHostApiImpl =
         PigeonHostApiImpl(
@@ -84,6 +87,7 @@ class PigeonHostApiImplTest {
             videoDevices = { listOf(videoDevice) },
             audioDevices = { listOf(audioDevice) },
             usbPermission = usbPermission,
+            previewTextures = previewTextures,
             mainScope = CoroutineScope(Dispatchers.Unconfined),
             bindTimeoutMs = bindTimeoutMs,
         )
@@ -443,4 +447,143 @@ class PigeonHostApiImplTest {
 
             verify(exactly = 0) { context.unbindService(any()) }
         }
+
+    @Test
+    fun `attachPreview delegates to PreviewTextureManager with the bound pipeline and returns its texture id`() =
+        runBlocking {
+            val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+            every { previewTextures.attach(pipeline, 960, 540) } returns 42L
+            val hostApi = buildImpl(previewTextures = previewTextures)
+            hostApi.host =
+                object : PipelineHost {
+                    override fun pipeline(): GazerPipeline = pipeline
+                }
+
+            val textureId = hostApi.attachPreview(960L, 540L)
+
+            assertEquals(42L, textureId)
+            verify(exactly = 1) { previewTextures.attach(pipeline, 960, 540) }
+        }
+
+    @Test
+    fun `attachPreview returns null for invalid or overflowing dimensions without calling PreviewTextureManager`() =
+        runBlocking {
+            val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+            val hostApi = buildImpl(previewTextures = previewTextures)
+            hostApi.host =
+                object : PipelineHost {
+                    override fun pipeline(): GazerPipeline = pipeline
+                }
+
+            assertNull(hostApi.attachPreview(0L, 540L))
+            assertNull(hostApi.attachPreview(960L, -1L))
+            assertNull(hostApi.attachPreview(Int.MAX_VALUE.toLong() + 1L, 540L))
+            assertNull(hostApi.attachPreview(960L, Int.MAX_VALUE.toLong() + 1L))
+            verify(exactly = 0) { previewTextures.attach(any(), any(), any()) }
+        }
+
+    @Test
+    fun `attachPreview and detachPreview are safe no-ops when previewTextures is absent`() =
+        runBlocking {
+            assertNull(impl.attachPreview(960L, 540L))
+            impl.detachPreview()
+        }
+
+    @Test
+    fun `detachPreview delegates to PreviewTextureManager with the bound pipeline`() =
+        runBlocking {
+            val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+            val hostApi = buildImpl(previewTextures = previewTextures)
+            hostApi.host =
+                object : PipelineHost {
+                    override fun pipeline(): GazerPipeline = pipeline
+                }
+
+            hostApi.detachPreview()
+
+            verify(exactly = 1) { previewTextures.detach(pipeline) }
+        }
+
+    @Test
+    fun `prepare detaches any prior preview before preparing the pipeline`() =
+        runBlocking {
+            val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+            every { pipeline.prepare(config) } returns PrepareResult(ok = true)
+            val hostApi = buildImpl(previewTextures = previewTextures)
+            hostApi.host =
+                object : PipelineHost {
+                    override fun pipeline(): GazerPipeline = pipeline
+                }
+
+            val result = hostApi.prepare(config)
+
+            assertTrue(result.ok)
+            verifyOrder {
+                previewTextures.detach(pipeline)
+                pipeline.prepare(config)
+            }
+        }
+
+    @Test
+    fun `stop detaches preview before stopping the pipeline`() =
+        runBlocking {
+            val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+            val hostApi = buildImpl(previewTextures = previewTextures)
+            hostApi.host =
+                object : PipelineHost {
+                    override fun pipeline(): GazerPipeline = pipeline
+                }
+
+            hostApi.stop()
+
+            verifyOrder {
+                previewTextures.detach(pipeline)
+                pipeline.stop()
+            }
+        }
+
+    @Test
+    fun `dispose detaches preview from the bound pipeline before clearing host`() {
+        val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+        val hostApi = buildImpl(previewTextures = previewTextures)
+        hostApi.host =
+            object : PipelineHost {
+                override fun pipeline(): GazerPipeline = pipeline
+            }
+
+        hostApi.dispose()
+
+        verify(exactly = 1) { previewTextures.detach(pipeline) }
+        assertNull(hostApi.host)
+    }
+
+    @Test
+    fun `onServiceReleased dispatches preview detach onto mainScope after clearing host`() {
+        val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+        val hostApi = buildImpl(previewTextures = previewTextures)
+        hostApi.host =
+            object : PipelineHost {
+                override fun pipeline(): GazerPipeline = pipeline
+            }
+
+        hostApi.onServiceReleased()
+
+        assertNull(hostApi.host)
+        verify(exactly = 1) { previewTextures.detach(pipeline) }
+    }
+
+    @Test
+    fun `onServiceDisconnected clears host and detaches any active preview texture`() {
+        val previewTextures = mockk<PreviewTextureManager>(relaxed = true)
+        val hostApi = buildImpl(previewTextures = previewTextures)
+        hostApi.host =
+            object : PipelineHost {
+                override fun pipeline(): GazerPipeline = pipeline
+            }
+
+        hostApi.connection.onServiceDisconnected(null)
+
+        assertNull(hostApi.host)
+        verify(exactly = 1) { previewTextures.detach(null) }
+    }
 }

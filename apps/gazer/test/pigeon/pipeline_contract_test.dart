@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gazer/pigeon/pipeline.g.dart';
 
@@ -7,6 +8,7 @@ import 'package:gazer/pigeon/pipeline.g.dart';
 // objects positionally-named rather than via `Type()..field = value`. The
 // values and assertions below match the shared contract's intent exactly.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group(
     'Pigeon-generated data classes round-trip through encode()/decode()',
     () {
@@ -119,4 +121,61 @@ void main() {
       });
     },
   );
+
+  group('GazerHostApi preview channel contract', () {
+    const attachChannel = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.gazer.GazerHostApi.attachPreview',
+      GazerHostApi.pigeonChannelCodec,
+    );
+    const detachChannel = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.gazer.GazerHostApi.detachPreview',
+      GazerHostApi.pigeonChannelCodec,
+    );
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(attachChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(detachChannel, null);
+    });
+
+    test(
+      'attachPreview sends [width, height] and decodes textureId or null',
+      () async {
+        Object? receivedArgs;
+        int? nextReply = 42;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockDecodedMessageHandler<Object?>(attachChannel, (args) async {
+              receivedArgs = args;
+              return <Object?>[nextReply];
+            });
+
+        final api = GazerHostApi();
+        final textureId = await api.attachPreview(1280, 720);
+        expect(receivedArgs, <Object?>[1280, 720]);
+        expect(textureId, 42);
+
+        nextReply = null;
+        final missingId = await api.attachPreview(640, 360);
+        expect(receivedArgs, <Object?>[640, 360]);
+        expect(missingId, isNull);
+      },
+    );
+
+    test('detachPreview sends null payload and completes cleanly', () async {
+      var calls = 0;
+      Object? receivedArgs = 'sentinel';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(detachChannel, (args) async {
+            calls += 1;
+            receivedArgs = args;
+            return <Object?>[null];
+          });
+
+      final api = GazerHostApi();
+      await api.detachPreview();
+      expect(calls, 1);
+      expect(receivedArgs, isNull);
+    });
+  });
 }

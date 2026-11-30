@@ -1,5 +1,6 @@
 package io.waddlebot.gazer.pipeline
 
+import android.view.Surface
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.AudioSource
 import com.pedro.encoder.input.sources.video.VideoSource
@@ -7,6 +8,7 @@ import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import io.waddlebot.gazer.pigeon.GazerErrorCode
 import io.waddlebot.gazer.pigeon.NativePipelineState
 import io.waddlebot.gazer.pigeon.OutputOrientation
@@ -62,6 +64,7 @@ class GazerPipelineTest {
         every { engine.prepareVideo(any(), any(), any(), any(), any()) } returns true
         every { engine.prepareAudio(any(), any(), any()) } returns true
         every { engine.hasCongestion(20f) } returns false
+        every { engine.attachPreviewSurface(any(), any(), any()) } returns true
         videoSources = mockk(relaxed = true)
         every { videoSources.create(any()) } returns mockk<VideoSource>(relaxed = true)
         every { videoSources.negotiate(any(), any(), any(), any()) } answers {
@@ -986,6 +989,224 @@ class GazerPipelineTest {
         verify { listener.onState(NativePipelineState.ERROR, GazerErrorCode.UVC_OPEN_FAILED, any()) }
         verify { statsSampler.stop() }
         verify(exactly = 1) { engine.release() }
+    }
+
+    @Test
+    fun `attachPreview rejects non-positive dimensions, IDLE, and ERROR without touching the engine`() {
+        val surface = mockk<Surface>(relaxed = true)
+
+        assertFalse(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.detachPreview()
+
+        pipeline.prepare(validConfig)
+        assertFalse(pipeline.attachPreview(surface, 0, 720))
+        assertFalse(pipeline.attachPreview(surface, 1280, -1))
+
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        pipeline.onConnectionFailed("timeout")
+        assertFalse(pipeline.attachPreview(surface, 1280, 720))
+
+        verify(exactly = 0) { engine.attachPreviewSurface(any(), any(), any()) }
+        verify(exactly = 0) { engine.detachPreviewSurface(any()) }
+    }
+
+    @Test
+    fun `attachPreview succeeds in READY, CONNECTING, and STREAMING and detachPreview is idempotent without stopping stream`() {
+        val surface = mockk<Surface>(relaxed = true)
+        pipeline.prepare(validConfig)
+
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        verify(exactly = 1) { engine.attachPreviewSurface(surface, 1280, 720) }
+        pipeline.detachPreview()
+        pipeline.detachPreview()
+        verify(exactly = 1) { engine.detachPreviewSurface(surface) }
+        assertEquals(NativePipelineState.READY, pipeline.state)
+
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.onConnectionSuccess()
+        assertEquals(NativePipelineState.STREAMING, pipeline.state)
+
+        // Detaching while streaming leaves STREAMING intact.
+        pipeline.detachPreview()
+        assertEquals(NativePipelineState.STREAMING, pipeline.state)
+        assertTrue(pipeline.attachPreview(surface, 1920, 1080))
+        verify(exactly = 1) { engine.attachPreviewSurface(surface, 1920, 1080) }
+        verify(exactly = 0) { engine.stopStream() }
+    }
+
+    @Test
+    fun `attachPreview detaches a previous surface before attaching a different one and survives engine failure`() {
+        val surfaceA = mockk<Surface>(relaxed = true)
+        val surfaceB = mockk<Surface>(relaxed = true)
+        pipeline.prepare(validConfig)
+        assertTrue(pipeline.attachPreview(surfaceA, 1280, 720))
+
+        assertTrue(pipeline.attachPreview(surfaceB, 1920, 1080))
+        verifyOrder {
+            engine.detachPreviewSurface(surfaceA)
+            engine.attachPreviewSurface(surfaceB, 1920, 1080)
+        }
+
+        // Re-attaching the same surface (resize) updates in place without detaching first.
+        assertTrue(pipeline.attachPreview(surfaceB, 640, 360))
+        verify(exactly = 0) { engine.detachPreviewSurface(surfaceB) }
+        verify(exactly = 1) { engine.attachPreviewSurface(surfaceB, 640, 360) }
+
+        // Same-surface resize returning false clears tracked previewSurface so later detach is a no-op.
+        every { engine.attachPreviewSurface(surfaceB, 320, 180) } returns false
+        assertFalse(pipeline.attachPreview(surfaceB, 320, 180))
+        pipeline.detachPreview()
+        verify(exactly = 0) { engine.detachPreviewSurface(surfaceB) }
+
+        // Engine returns false on fresh surface -> false returned, stream stays READY.
+        every { engine.attachPreviewSurface(surfaceA, 640, 360) } returns false
+        assertFalse(pipeline.attachPreview(surfaceA, 640, 360))
+        assertEquals(NativePipelineState.READY, pipeline.state)
+
+        // Engine throws -> caught defensively, returns false without disturbing pipeline.
+        every { engine.attachPreviewSurface(surfaceA, 640, 360) } throws RuntimeException("egl failure")
+        assertFalse(pipeline.attachPreview(surfaceA, 640, 360))
+        assertEquals(NativePipelineState.READY, pipeline.state)
+
+        // detachPreviewSurface throwing is swallowed defensively without crashing.
+        every { engine.attachPreviewSurface(surfaceA, 1280, 720) } returns true
+        every { engine.detachPreviewSurface(surfaceA) } throws RuntimeException("gl dead")
+        assertTrue(pipeline.attachPreview(surfaceA, 1280, 720))
+        pipeline.detachPreview()
+        assertEquals(NativePipelineState.READY, pipeline.state)
+    }
+
+    @Test
+    fun `stop, failStart, onDisconnect, reportExternalFailure, and superseded prepare auto-detach preview before release`() {
+        val surface = mockk<Surface>(relaxed = true)
+
+        // 1. stop()
+        pipeline.prepare(validConfig)
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        pipeline.onConnectionSuccess()
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.stop()
+        verifyOrder {
+            engine.detachPreviewSurface(surface)
+            engine.stopStream()
+            engine.release()
+        }
+
+        // 2. reportExternalFailure() (USB detach)
+        clearMocks(engine, answers = false)
+        pipeline.prepare(validConfig)
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        pipeline.onConnectionSuccess()
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.reportExternalFailure(GazerErrorCode.USB_DETACHED, "detached")
+        verifyOrder {
+            engine.detachPreviewSurface(surface)
+            engine.release()
+        }
+
+        // 3. onDisconnect() while streaming
+        clearMocks(engine, answers = false)
+        pipeline.prepare(validConfig)
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        pipeline.onConnectionSuccess()
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.onDisconnect()
+        verifyOrder {
+            engine.detachPreviewSurface(surface)
+            engine.release()
+        }
+
+        // 4. failStart()
+        clearMocks(engine, answers = false)
+        every { engine.startStream(any()) } throws RuntimeException("connect fail")
+        pipeline.prepare(validConfig)
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        verifyOrder {
+            engine.detachPreviewSurface(surface)
+            engine.release()
+        }
+
+        // 5. superseded prepare()
+        clearMocks(engine, answers = false)
+        every { engine.startStream(any()) } returns Unit
+        val engine2 = mockk<StreamEngine>(relaxed = true)
+        every { engine2.prepareVideo(any(), any(), any(), any(), any()) } returns true
+        every { engine2.prepareAudio(any(), any(), any()) } returns true
+        val engines = listOf(engine, engine2).iterator()
+        pipeline = pipelineWith { _, _, _ -> engines.next() }
+        pipeline.prepare(validConfig)
+        assertTrue(pipeline.attachPreview(surface, 1280, 720))
+        pipeline.prepare(validConfig)
+        verifyOrder {
+            engine.detachPreviewSurface(surface)
+            engine.release()
+        }
+    }
+
+    @Test
+    fun `attachPreview does not hold lock across engine call and detaches if stop races mid-attach`() {
+        val surface = mockk<Surface>(relaxed = true)
+        val attachEntered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        every { engine.attachPreviewSurface(surface, 1280, 720) } answers {
+            attachEntered.countDown()
+            proceed.await(5, TimeUnit.SECONDS)
+            true
+        }
+        pipeline.prepare(validConfig)
+
+        val attachResult = AtomicReference<Boolean>()
+        val attachThread = Thread { attachResult.set(pipeline.attachPreview(surface, 1280, 720)) }
+        attachThread.start()
+        assertTrue(attachEntered.await(5, TimeUnit.SECONDS))
+
+        // stop() must not block on attachPreviewSurface (R28) and supersedes the session.
+        pipeline.stop()
+        proceed.countDown()
+        attachThread.join(5_000)
+
+        assertEquals(false, attachResult.get())
+        verify(exactly = 1) { engine.detachPreviewSurface(surface) }
+    }
+
+    @Test
+    fun `attachPreview detaches when connection fails mid-attach and rejects non-attachable ERROR with live engine`() {
+        val surface = mockk<Surface>(relaxed = true)
+        val attachEntered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        every { engine.attachPreviewSurface(surface, 1280, 720) } answers {
+            attachEntered.countDown()
+            proceed.await(5, TimeUnit.SECONDS)
+            true
+        }
+        pipeline.prepare(validConfig)
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+
+        val attachResult = AtomicReference<Boolean>()
+        val attachThread = Thread { attachResult.set(pipeline.attachPreview(surface, 1280, 720)) }
+        attachThread.start()
+        assertTrue(attachEntered.await(5, TimeUnit.SECONDS))
+
+        // Connection failure nulls engine without incrementing generationCounter.
+        pipeline.onConnectionFailed("refused")
+        proceed.countDown()
+        attachThread.join(5_000)
+
+        assertEquals(false, attachResult.get())
+        verify(exactly = 1) { engine.detachPreviewSurface(surface) }
+
+        // Invalid start() while STREAMING moves state to ERROR while leaving engine non-null.
+        clearMocks(engine, answers = false)
+        every { engine.attachPreviewSurface(any(), any(), any()) } returns true
+        pipeline.prepare(validConfig)
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        pipeline.onConnectionSuccess()
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        assertEquals(NativePipelineState.ERROR, pipeline.state)
+        assertFalse(pipeline.attachPreview(surface, 1280, 720))
+        verify(exactly = 0) { engine.attachPreviewSurface(any(), any(), any()) }
     }
 
     /**

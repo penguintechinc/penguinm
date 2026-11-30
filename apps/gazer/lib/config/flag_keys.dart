@@ -22,6 +22,12 @@ class FlagKeys {
   /// Gates whether username/password are ever sent to the RTMP endpoint.
   static const String rtmpAuth = 'waddlebot.gazer.rtmp-auth';
 
+  /// Gates optional "Login to Waddles" streaming destination discovery.
+  static const String waddlesLogin = 'waddlebot.gazer.waddles-login';
+
+  /// Gates additive live output preview on HomeScreen.
+  static const String preview = 'waddlebot.gazer.preview';
+
   /// Every known flag key, for validation and for tests that assert the full set.
   ///
   /// Deliberately `static final`, not `static const`: every field above is const-folded at
@@ -35,5 +41,7 @@ class FlagKeys {
     uvcCapture,
     adaptiveBitrate,
     rtmpAuth,
+    waddlesLogin,
+    preview,
   ];
 }

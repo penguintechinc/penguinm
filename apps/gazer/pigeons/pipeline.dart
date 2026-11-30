@@ -156,6 +156,18 @@ abstract class GazerHostApi {
 
   /// Returns the native pipeline's current state synchronously.
   NativePipelineState getState();
+
+  /// Attaches an additive live output preview surface sized [width]x[height]
+  /// to the active native pipeline and returns its Flutter texture ID, or
+  /// `null` if no session is active or preview attachment fails. Never
+  /// disrupts a live RTMP stream.
+  @async
+  int? attachPreview(int width, int height);
+
+  /// Detaches and releases the active preview surface (if any) without
+  /// stopping the video source or live RTMP stream. Idempotent.
+  @async
+  void detachPreview();
 }
 
 /// Events the native pipeline pushes to Dart (Kotlin -> Dart).

@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../l10n/error_text.dart';
 import '../models/gazer_settings.dart';
 import '../models/pipeline_state.dart';
+import '../models/streaming_destination.dart';
 import '../models/validation_issue.dart';
 import '../pigeon/pipeline.g.dart';
 import '../providers/devices_provider.dart';
@@ -20,8 +21,10 @@ import '../services/permission_gate.dart';
 import '../services/pipeline_controller.dart';
 import '../services/settings_validation.dart';
 import '../services/source_selector.dart';
+import '../widgets/output_preview_card.dart';
 import '../widgets/source_picker.dart';
 import '../widgets/status_chip.dart';
+import '../widgets/waddles_destinations_section.dart';
 import 'status_panel.dart';
 
 /// Landing screen: source picker, Go Live / Stop controls, and the status
@@ -230,6 +233,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// Applies a chosen [WaddlesDestination] (plus optional [mintedStreamKey])
+  /// to the persisted settings via [settingsProvider] and surfaces a localized
+  /// confirmation or key reminder [SnackBar].
+  Future<void> _applyWaddlesDestination(
+    GazerSettings currentSettings,
+    WaddlesDestination destination, {
+    String? mintedStreamKey,
+  }) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final String? effectiveKey =
+        mintedStreamKey ?? currentSettings.target.streamKey;
+    final GazerSettings updated = currentSettings.copyWith(
+      target: currentSettings.target.copyWith(
+        url: destination.url,
+        streamKey: effectiveKey,
+      ),
+    );
+    try {
+      await ref.read(settingsProvider.notifier).save(updated);
+    } catch (_) {
+      if (!mounted) return;
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(content: Text(l10n.waddlesDestinationSaveFailedMessage)),
+        );
+      return;
+    }
+    if (!mounted || mintedStreamKey != null) return;
+    final bool hasKey = effectiveKey?.trim().isNotEmpty ?? false;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            hasKey
+                ? l10n.waddlesDestinationAppliedMessage(destination.label)
+                : l10n.waddlesDestinationAppliedNeedsKeyMessage(
+                    destination.label,
+                  ),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -282,57 +331,99 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final bool chipOpensPanel =
         MediaQuery.of(context).size.width < kTabletBreakpointWidth;
 
-    final Widget controls = Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: <Widget>[
-          StatusChip(
-            state: state,
-            onTap: chipOpensPanel ? () => showStatusPanel(context) : null,
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: SourcePicker(
-              devices: devices,
-              selectedId: selectedDeviceId,
-              onSelected: (String id) =>
-                  ref.read(selectedDeviceProvider.notifier).select(id),
+    // On phones (<600dp), add +16dp extra bottom buffer inside SafeArea so
+    // the Go Live/Stop CTA clears tall rounded display corners; on tablets
+    // the centered CTA is far from display corners and SafeArea clears the
+    // system bar while keeping the tablet golden layout unchanged.
+    final Widget controls = SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, chipOpensPanel ? 32 : 16),
+        child: Column(
+          children: <Widget>[
+            StatusChip(
+              state: state,
+              onTap: chipOpensPanel ? () => showStatusPanel(context) : null,
             ),
-          ),
-          if (state is ErrorState) _ErrorBanner(error: state.error),
-          const SizedBox(height: 16),
-          if (showStop)
-            Semantics(
-              label: l10n.stopButtonSemanticsLabel,
-              button: true,
-              child: FilledButton(
-                key: const Key('stopButton'),
-                onPressed: () => controller.stop(),
-                child: Text(l10n.stopButtonLabel),
-              ),
-            )
-          else
-            Semantics(
-              label: l10n.goLiveButtonSemanticsLabel,
-              button: true,
-              child: FilledButton(
-                key: const Key('goLiveButton'),
-                onPressed: canGoLive
-                    ? () => _requestGoLivePermissions(
-                        controller: controller,
-                        settings: settings,
-                        devices: devices,
-                        audioDevices: audioDevices,
-                        flags: flags,
-                        // Promoted non-null by `canGoLive`'s own
-                        // `selectedDeviceId != null` conjunct.
-                        videoDeviceId: selectedDeviceId,
-                      )
-                    : null,
-                child: Text(l10n.goLiveButtonLabel),
+            const SizedBox(height: 16),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (flags.isEnabled(FlagKeys.preview))
+                      const OutputPreviewCard(),
+                    SourcePicker(
+                      devices: devices,
+                      selectedId: selectedDeviceId,
+                      onSelected: (String id) =>
+                          ref.read(selectedDeviceProvider.notifier).select(id),
+                    ),
+                    if (flags.isEnabled(FlagKeys.waddlesLogin)) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const Key('waddlesDestinationsButton'),
+                          icon: const Icon(Icons.cloud_outlined),
+                          label: Text(l10n.waddlesHomeDestinationsButtonLabel),
+                          onPressed: settings == null
+                              ? null
+                              : () => showWaddlesDestinationsSheet(
+                                  context,
+                                  currentTargetUrl: settings.target.url,
+                                  onDestinationSelected:
+                                      (
+                                        WaddlesDestination destination, {
+                                        String? mintedStreamKey,
+                                      }) => _applyWaddlesDestination(
+                                        settings,
+                                        destination,
+                                        mintedStreamKey: mintedStreamKey,
+                                      ),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
-        ],
+            if (state is ErrorState) _ErrorBanner(error: state.error),
+            const SizedBox(height: 16),
+            if (showStop)
+              Semantics(
+                label: l10n.stopButtonSemanticsLabel,
+                button: true,
+                child: FilledButton(
+                  key: const Key('stopButton'),
+                  onPressed: () => controller.stop(),
+                  child: Text(l10n.stopButtonLabel),
+                ),
+              )
+            else
+              Semantics(
+                label: l10n.goLiveButtonSemanticsLabel,
+                button: true,
+                child: FilledButton(
+                  key: const Key('goLiveButton'),
+                  onPressed: canGoLive
+                      ? () => _requestGoLivePermissions(
+                          controller: controller,
+                          settings: settings,
+                          devices: devices,
+                          audioDevices: audioDevices,
+                          flags: flags,
+                          // Promoted non-null by `canGoLive`'s own
+                          // `selectedDeviceId != null` conjunct.
+                          videoDeviceId: selectedDeviceId,
+                        )
+                      : null,
+                  child: Text(l10n.goLiveButtonLabel),
+                ),
+              ),
+          ],
+        ),
       ),
     );
 

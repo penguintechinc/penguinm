@@ -44,6 +44,24 @@ class FakeGazerHostApi implements GazerHostApi {
   /// Number of times [stop] has been called.
   int stopCallCount = 0;
 
+  /// Every `(width, height)` passed to [attachPreview], in call order.
+  final List<({int width, int height})> attachPreviewCalls =
+      <({int width, int height})>[];
+
+  /// Number of times [detachPreview] has been called.
+  int detachPreviewCalls = 0;
+
+  /// Value [attachPreview] resolves to; non-null by default so happy-path
+  /// preview widget tests get a valid texture id (`42`), overridable to `null`
+  /// to simulate preview unavailability.
+  int? attachPreviewResult = 42;
+
+  /// When non-null, [attachPreview] throws this instead of resolving.
+  Object? attachPreviewError;
+
+  /// When non-null, [detachPreview] throws this instead of resolving.
+  Object? detachPreviewError;
+
   /// Value [prepare] resolves to; tests can override to simulate failure.
   PrepareResult prepareResult = PrepareResult(ok: true);
 
@@ -179,5 +197,22 @@ class FakeGazerHostApi implements GazerHostApi {
   Future<NativePipelineState> getState() async {
     calls.add('getState');
     return NativePipelineState.idle;
+  }
+
+  @override
+  Future<int?> attachPreview(int width, int height) async {
+    calls.add('attachPreview($width,$height)');
+    attachPreviewCalls.add((width: width, height: height));
+    final Object? error = attachPreviewError;
+    if (error != null) throw error;
+    return attachPreviewResult;
+  }
+
+  @override
+  Future<void> detachPreview() async {
+    calls.add('detachPreview');
+    detachPreviewCalls += 1;
+    final Object? error = detachPreviewError;
+    if (error != null) throw error;
   }
 }

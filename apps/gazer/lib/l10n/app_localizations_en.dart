@@ -90,11 +90,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorUvcNoUsableFormatMessage =>
-      'No usable video format was found on this device.';
+      'No supported video format (MJPEG/YUY2) was found on this capture card.';
 
   @override
   String get errorUvcNoUsableFormatAction =>
-      'Try a different capture device, or use the phone camera.';
+      'Ensure the card supports MJPEG or YUY2 (not NV12/HDR-only) and check your USB 2.0/3.0 cable, or use the phone camera.';
 
   @override
   String get errorUvcOpenFailedMessage =>
@@ -102,7 +102,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorUvcOpenFailedAction =>
-      'Disconnect and reconnect the device, then try again.';
+      'Reconnect the card. High-draw USB 3.0 cards may need a USB 3.0 cable or powered USB-C hub.';
 
   @override
   String get errorCameraUnavailableMessage => 'The camera is unavailable.';
@@ -332,6 +332,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String statusPanelUvcDetectedLabel(String summary) {
+    return 'Detected: $summary';
+  }
+
+  @override
+  String statusPanelUvcDetectedFlagOffLabel(String summary) {
+    return 'Detected: $summary (feature flag off)';
+  }
+
+  @override
   String get statusPanelStreamLabel => 'Stream';
 
   @override
@@ -509,4 +519,289 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get statusPanelTelemetryFailedLabel => 'Last export failed';
+
+  @override
+  String get waddlesLoginDialogTitle => 'Login to Waddles';
+
+  @override
+  String get waddlesLoginDialogSubtitle =>
+      'Optional — pull streaming endpoints from your Waddles communities.';
+
+  @override
+  String get waddlesServerUrlLabel => 'Server URL';
+
+  @override
+  String get waddlesServerUrlHint => 'https://waddles.app';
+
+  @override
+  String get waddlesServerPresetProdLabel => 'Prod';
+
+  @override
+  String get waddlesServerPresetBetaLabel => 'Beta';
+
+  @override
+  String get waddlesServerPresetAlphaLabel => 'Alpha';
+
+  @override
+  String get waddlesEmailLabel => 'Email';
+
+  @override
+  String get waddlesPasswordLabel => 'Password';
+
+  @override
+  String get waddlesTenantSlugLabel => 'Tenant Slug (optional)';
+
+  @override
+  String get waddlesLoginSubmitLabel => 'Sign in';
+
+  @override
+  String get waddlesLoginCancelLabel => 'Cancel';
+
+  @override
+  String get waddlesLoginSubmittingLabel => 'Signing in…';
+
+  @override
+  String get waddlesLoginInvalidServerUrlError =>
+      'Enter a valid https:// server URL.';
+
+  @override
+  String get waddlesLoginMissingCredentialsError =>
+      'Enter both email and password.';
+
+  @override
+  String get waddlesLoginInvalidCredentialsError =>
+      'Invalid email or password.';
+
+  @override
+  String get waddlesLoginEmailVerificationRequiredError =>
+      'Verify your Waddles email address before signing in.';
+
+  @override
+  String get waddlesLoginNetworkError =>
+      'Could not reach the Waddles server. Check the URL and network.';
+
+  @override
+  String get waddlesLoginGenericError =>
+      'Could not sign in to Waddles. Please try again.';
+
+  @override
+  String get waddlesErrorTimeout =>
+      'Connection timed out while contacting Waddles. Check the server URL and network.';
+
+  @override
+  String get waddlesErrorTls =>
+      'Secure connection (TLS) failed. Check the server URL and certificate.';
+
+  @override
+  String get waddlesErrorNetwork =>
+      'Could not reach the Waddles server. Check the server URL and internet connection.';
+
+  @override
+  String waddlesErrorAccessBlocked(int code) {
+    return 'Access blocked by server or firewall (HTTP $code). Check Cloudflare Access or network permissions.';
+  }
+
+  @override
+  String waddlesErrorNotFound(int code) {
+    return 'Waddles API was not found at this URL (HTTP $code). Check the server URL.';
+  }
+
+  @override
+  String waddlesErrorRateLimited(int code) {
+    return 'Too many requests (HTTP $code). Wait a moment and try again.';
+  }
+
+  @override
+  String waddlesErrorServerUnavailable(int code) {
+    return 'Waddles server is temporarily unavailable (HTTP $code). Try again later.';
+  }
+
+  @override
+  String waddlesErrorUnexpectedStatus(int code) {
+    return 'Unexpected response from Waddles (HTTP $code). Please try again.';
+  }
+
+  @override
+  String get waddlesSectionTitle => 'Waddles Destinations';
+
+  @override
+  String get waddlesLoginButtonLabel => 'Login to Waddles';
+
+  @override
+  String get waddlesSignedOutHint =>
+      'Optional — sign in to load your community streaming endpoints, or enter an RTMP URL manually below.';
+
+  @override
+  String waddlesConnectedHeader(String host) {
+    return 'Connected to $host';
+  }
+
+  @override
+  String waddlesConnectedAsHeader(String user, String host) {
+    return '$user · $host';
+  }
+
+  @override
+  String get waddlesRefreshTooltip => 'Refresh destinations';
+
+  @override
+  String get waddlesSignOutLabel => 'Sign out';
+
+  @override
+  String get waddlesFilterSupportedLabel => 'Supported (RTMP)';
+
+  @override
+  String get waddlesFilterRtmpLabel => 'RTMP';
+
+  @override
+  String get waddlesFilterRtmpsLabel => 'RTMPS';
+
+  @override
+  String get waddlesFilterWhipLabel => 'WHIP';
+
+  @override
+  String get waddlesFilterWhepLabel => 'WHEP';
+
+  @override
+  String get waddlesFilterSrtLabel => 'SRT';
+
+  @override
+  String get waddlesFilterAllLabel => 'All';
+
+  @override
+  String waddlesFilterChipWithCount(String label, int count) {
+    return '$label ($count)';
+  }
+
+  @override
+  String get waddlesDestinationsLoadingLabel => 'Loading Waddles endpoints…';
+
+  @override
+  String get waddlesDestinationsEmptyAllLabel =>
+      'No streaming endpoints found for your Waddles communities.';
+
+  @override
+  String get waddlesDestinationsEmptyFilteredLabel =>
+      'No endpoints match this protocol filter.';
+
+  @override
+  String get waddlesDestinationsLoadErrorLabel =>
+      'Could not load Waddles destinations. Check your connection and retry.';
+
+  @override
+  String get waddlesDestinationsSessionExpiredLabel =>
+      'Your Waddles session expired. Sign in again to refresh endpoints.';
+
+  @override
+  String get waddlesDestinationsRetryLabel => 'Retry';
+
+  @override
+  String get waddlesDestinationUseButtonLabel => 'Use endpoint';
+
+  @override
+  String get waddlesDestinationSelectedBadge => 'Selected';
+
+  @override
+  String get waddlesDestinationRtmpsPendingLabel => 'TLS check pending';
+
+  @override
+  String get waddlesDestinationNotSupportedLabel => 'Not yet supported';
+
+  @override
+  String get waddlesDestinationPlaybackOnlyLabel => 'Playback only';
+
+  @override
+  String waddlesDestinationForwardingLabel(String platforms) {
+    return 'Forwards to: $platforms';
+  }
+
+  @override
+  String waddlesDestinationKeySetLabel(String fingerprint) {
+    return 'Stream key set ($fingerprint)';
+  }
+
+  @override
+  String get waddlesDestinationKeySetNoFingerprintLabel =>
+      'Stream key configured';
+
+  @override
+  String get waddlesDestinationKeyNotSetLabel => 'No stream key yet';
+
+  @override
+  String get waddlesCreateKeyButtonLabel => 'Create Key';
+
+  @override
+  String get waddlesRotateKeyButtonLabel => 'Rotate Key';
+
+  @override
+  String get waddlesRotateKeyConfirmTitle => 'Rotate stream key?';
+
+  @override
+  String waddlesRotateKeyConfirmMessage(String community) {
+    return 'Rotating the key for $community immediately invalidates the previous key and stops any active stream using it.';
+  }
+
+  @override
+  String get waddlesRotateKeyConfirmAction => 'Rotate key';
+
+  @override
+  String get waddlesKeyActionSuccessMessage =>
+      'Stream key updated and applied.';
+
+  @override
+  String get waddlesKeyActionErrorMessage =>
+      'Could not update the stream key. Please try again.';
+
+  @override
+  String waddlesDestinationAppliedMessage(String label) {
+    return 'Target set to $label.';
+  }
+
+  @override
+  String waddlesDestinationAppliedNeedsKeyMessage(String label) {
+    return 'Target set to $label. Set or create a stream key in Settings before going live.';
+  }
+
+  @override
+  String get waddlesDestinationSaveFailedMessage =>
+      'Could not apply the selected destination. Please try again.';
+
+  @override
+  String get waddlesSheetCloseTooltip => 'Close destinations';
+
+  @override
+  String get waddlesHomeDestinationsButtonLabel => 'Waddles Destinations';
+
+  @override
+  String get outputPreviewTitle => 'Output Preview';
+
+  @override
+  String get outputPreviewSubtitle => 'Exact feed sent to destination';
+
+  @override
+  String get outputPreviewShowLabel => 'Show';
+
+  @override
+  String get outputPreviewHideLabel => 'Hide';
+
+  @override
+  String get outputPreviewExpandTooltip => 'Expand preview';
+
+  @override
+  String get outputPreviewCloseTooltip => 'Close expanded preview';
+
+  @override
+  String get outputPreviewIdlePlaceholder =>
+      'Preview displays the exact encoded feed once you tap Go Live.';
+
+  @override
+  String get outputPreviewHiddenPlaceholder =>
+      'Preview hidden — your stream continues unaffected.';
+
+  @override
+  String get outputPreviewUnavailableLabel =>
+      'Preview unavailable — your stream is unaffected.';
+
+  @override
+  String get outputPreviewAttachingLabel => 'Attaching preview…';
 }

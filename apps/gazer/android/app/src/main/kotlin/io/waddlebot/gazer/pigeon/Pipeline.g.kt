@@ -841,6 +841,18 @@ interface GazerHostApi {
   fun setVideoBitrate(kbps: Long)
   /** Returns the native pipeline's current state synchronously. */
   fun getState(): NativePipelineState
+  /**
+   * Attaches an additive live output preview surface sized [width]x[height]
+   * to the active native pipeline and returns its Flutter texture ID, or
+   * `null` if no session is active or preview attachment fails. Never
+   * disrupts a live RTMP stream.
+   */
+  suspend fun attachPreview(width: Long, height: Long): Long?
+  /**
+   * Detaches and releases the active preview surface (if any) without
+   * stopping the video source or live RTMP stream. Idempotent.
+   */
+  suspend fun detachPreview()
 
   companion object {
     /** The codec used by GazerHostApi. */
@@ -985,6 +997,44 @@ interface GazerHostApi {
               PipelinePigeonUtils.wrapError(exception)
             }
             reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.gazer.GazerHostApi.attachPreview$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val widthArg = args[0] as Long
+            val heightArg = args[1] as Long
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.attachPreview(widthArg, heightArg))
+              } catch (exception: Throwable) {
+                PipelinePigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.gazer.GazerHostApi.detachPreview$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.detachPreview()
+                listOf(null)
+              } catch (exception: Throwable) {
+                PipelinePigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
           }
         } else {
           channel.setMessageHandler(null)

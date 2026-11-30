@@ -892,6 +892,51 @@ class GazerHostApi {
     );
     return pigeonVar_replyValue! as NativePipelineState;
   }
+
+  /// Attaches an additive live output preview surface sized [width]x[height]
+  /// to the active native pipeline and returns its Flutter texture ID, or
+  /// `null` if no session is active or preview attachment fails. Never
+  /// disrupts a live RTMP stream.
+  Future<int?> attachPreview(int width, int height) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.gazer.GazerHostApi.attachPreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[width, height],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as int?;
+  }
+
+  /// Detaches and releases the active preview surface (if any) without
+  /// stopping the video source or live RTMP stream. Idempotent.
+  Future<void> detachPreview() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.gazer.GazerHostApi.detachPreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
 }
 
 /// Events the native pipeline pushes to Dart (Kotlin -> Dart).

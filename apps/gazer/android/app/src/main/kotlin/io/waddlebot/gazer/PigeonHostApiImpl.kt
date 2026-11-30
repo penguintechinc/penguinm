@@ -19,6 +19,7 @@ import io.waddlebot.gazer.pigeon.VideoDevice
 import io.waddlebot.gazer.pipeline.GazerPipeline
 import io.waddlebot.gazer.pipeline.PipelineHost
 import io.waddlebot.gazer.pipeline.PipelineListener
+import io.waddlebot.gazer.pipeline.PreviewTextureManager
 import io.waddlebot.gazer.pipeline.StreamService
 import io.waddlebot.gazer.pipeline.isForegroundStartRefusal
 import io.waddlebot.gazer.pipeline.sources.UsbPermissionCoordinator
@@ -45,6 +46,7 @@ class PigeonHostApiImpl(
     private val videoDevices: () -> List<VideoDevice>,
     private val audioDevices: () -> List<AudioDevice>,
     private val usbPermission: UsbPermissionCoordinator,
+    private val previewTextures: PreviewTextureManager? = null,
     private val mainScope: CoroutineScope = CoroutineScope(Dispatchers.Main.immediate),
     private val bindTimeoutMs: Long = DEFAULT_BIND_TIMEOUT_MS,
 ) : GazerHostApi,
@@ -120,6 +122,7 @@ class PigeonHostApiImpl(
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 host = null
+                previewTextures?.detach(null)
             }
         }
 
@@ -135,7 +138,9 @@ class PigeonHostApiImpl(
             postState(NativePipelineState.ERROR, GazerErrorCode.SERVICE_START_DENIED, BIND_FAILED_DETAIL)
             return PrepareResult(ok = false, error = GazerErrorCode.SERVICE_START_DENIED, detail = BIND_FAILED_DETAIL)
         }
-        return currentHost.pipeline().prepare(config)
+        val pipeline = currentHost.pipeline()
+        previewTextures?.detach(pipeline)
+        return pipeline.prepare(config)
     }
 
     override suspend fun start(target: StreamTarget) {
@@ -143,7 +148,9 @@ class PigeonHostApiImpl(
     }
 
     override suspend fun stop() {
-        host?.pipeline()?.stop()
+        val currentPipeline = host?.pipeline()
+        previewTextures?.detach(currentPipeline)
+        currentPipeline?.stop()
         synchronized(bindLock) {
             unbindIfBound()
             host = null
@@ -156,6 +163,20 @@ class PigeonHostApiImpl(
     }
 
     override fun getState(): NativePipelineState = host?.pipeline()?.state ?: NativePipelineState.IDLE
+
+    override suspend fun attachPreview(
+        width: Long,
+        height: Long,
+    ): Long? {
+        if (width <= 0L || height <= 0L || width > Int.MAX_VALUE || height > Int.MAX_VALUE) {
+            return null
+        }
+        return previewTextures?.attach(host?.pipeline(), width.toInt(), height.toInt())
+    }
+
+    override suspend fun detachPreview() {
+        previewTextures?.detach(host?.pipeline())
+    }
 
     /**
      * Binds StreamService and suspends until its ServiceConnection connects. Returns null when
@@ -221,6 +242,7 @@ class PigeonHostApiImpl(
      * no further PipelineListener callback can reach a detached GazerFlutterApi/BinaryMessenger.
      */
     fun dispose() {
+        previewTextures?.detach(host?.pipeline())
         synchronized(bindLock) {
             unbindIfBound()
             host = null
@@ -269,9 +291,17 @@ class PigeonHostApiImpl(
      * Android 12+.
      */
     override fun onServiceReleased() {
+        val previousHost: PipelineHost?
         synchronized(bindLock) {
+            previousHost = host
             unbindIfBound()
             host = null
+        }
+        // FlutterJNI.unregisterTexture enforces @UiThread, whereas StreamService's idle-release
+        // timer calls onServiceReleased() from its background executor; marshal teardown onto
+        // mainScope outside bindLock (R28).
+        previewTextures?.let { textures ->
+            mainScope.launch { textures.detach(previousHost?.pipeline()) }
         }
     }
 
