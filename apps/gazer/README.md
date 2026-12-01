@@ -102,9 +102,17 @@ try. If it's declined, Go Live does not start and a retry option is shown.
 exposing USB Audio Class input switches audio to that USB input
 automatically; selecting the phone/tablet's own camera switches audio back
 to the phone microphone. Override this from Settings → Audio (Phone
-Microphone / USB Audio / Silence) — an explicit "USB Audio" choice falls
-back to the phone microphone if no USB audio device is currently attached,
-rather than failing Go Live outright.
+Microphone / USB Audio / Silence) — e.g. pick **Phone Microphone** to send
+your device microphone alongside UVC video + PiP camera; an explicit
+"USB Audio" choice falls back to the phone microphone if no USB audio device
+is currently attached, rather than failing Go Live outright.
+
+**Optional Camera Overlay (PiP) over UVC:** when a built-in phone/tablet
+camera is selected as the main source, it streams **full screen**. When a UVC
+capture card is selected as the main source, a **Camera Overlay (PiP)** selector
+lets you choose **Off**, **Front camera**, or **Back camera** (never both)
+to composite a bottom-left camera picture-in-picture overlay on top of the UVC
+feed.
 
 **Hot-plug:** attaching or detaching a capture card while Gazer is running
 updates the source picker and StatusPanel automatically. Detaching the

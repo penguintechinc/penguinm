@@ -220,6 +220,7 @@ class StatusPanel extends ConsumerWidget {
     final TelemetryHealth telemetryHealth = ref.watch(telemetryHealthProvider);
 
     final String? selectedDeviceId = ref.watch(selectedDeviceProvider);
+    final String? rawPipCameraId = ref.watch(selectedPipCameraProvider);
 
     final bool cameraOn = state is! IdleState && state is! ErrorState;
     // The device the user actually picked, not simply the first enumerated
@@ -269,6 +270,17 @@ class StatusPanel extends ConsumerWidget {
     } else {
       uvcText = l10n.statusPanelUvcNotConnectedLabel;
     }
+    final String? pipDeviceId =
+        (uvcSelected &&
+            rawPipCameraId != null &&
+            devices.any((VideoDevice d) => d.id == rawPipCameraId))
+        ? rawPipCameraId
+        : null;
+    final String pipOverlayText = switch (pipDeviceId) {
+      'camera:front' => l10n.sourceFrontCameraLabel,
+      'camera:back' => l10n.sourceBackCameraLabel,
+      _ => l10n.pipCameraOffLabel,
+    };
     final Uri? url = settings == null
         ? null
         : Uri.tryParse(settings.target.url);
@@ -297,6 +309,8 @@ class StatusPanel extends ConsumerWidget {
               uvcText,
               maxLines: (uvcOn || detectedUvc.isNotEmpty) ? 3 : 1,
             ),
+            if (uvcSelected)
+              _row(context, l10n.statusPanelPipCameraLabel, pipOverlayText),
             _row(
               context,
               l10n.statusPanelStreamLabel,

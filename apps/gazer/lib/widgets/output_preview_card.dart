@@ -13,6 +13,7 @@ import '../providers/pipeline_provider.dart';
 import '../providers/selected_device_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/pipeline_controller.dart';
+import '../services/source_selector.dart';
 
 /// Additive live output preview card ("Exact feed sent to destination") shown
 /// on [HomeScreen] behind `FlagKeys.preview`.
@@ -84,20 +85,29 @@ class _OutputPreviewCardState extends ConsumerState<OutputPreviewCard> {
     };
   }
 
-  /// Human-readable source label for the selected video device.
+  /// Human-readable source label for the selected video device and optional
+  /// PiP camera overlay.
   String? _sourceLabel(
     AppLocalizations l10n,
     List<VideoDevice> devices,
     String? selectedId,
+    String? pipCameraId,
   ) {
     if (selectedId == null) return null;
     for (final VideoDevice d in devices) {
       if (d.id == selectedId) {
-        return switch (d.kind) {
+        final String primary = switch (d.kind) {
           VideoDeviceKind.backCamera => l10n.sourceBackCameraLabel,
           VideoDeviceKind.frontCamera => l10n.sourceFrontCameraLabel,
           VideoDeviceKind.uvcCamera2 || VideoDeviceKind.uvcLibuvc => d.name,
         };
+        if (!SourceSelector.isUvcKind(d.kind)) return primary;
+        final String? pipLabel = switch (pipCameraId) {
+          'camera:front' => l10n.sourceFrontCameraLabel,
+          'camera:back' => l10n.sourceBackCameraLabel,
+          _ => null,
+        };
+        return pipLabel == null ? primary : '$primary + $pipLabel';
       }
     }
     return null;
@@ -239,6 +249,7 @@ class _OutputPreviewCardState extends ConsumerState<OutputPreviewCard> {
     required GazerSettings? settings,
     required List<VideoDevice> devices,
     required String? selectedDeviceId,
+    required String? pipCameraId,
   }) {
     final List<String> pillParts = <String>[_activeStateLabel(l10n, state)];
     if (negotiated?.negotiatedWidth != null &&
@@ -248,7 +259,12 @@ class _OutputPreviewCardState extends ConsumerState<OutputPreviewCard> {
         '${negotiated!.negotiatedWidth}x${negotiated.negotiatedHeight}@${negotiated.negotiatedFps}',
       );
     }
-    final String? sourceName = _sourceLabel(l10n, devices, selectedDeviceId);
+    final String? sourceName = _sourceLabel(
+      l10n,
+      devices,
+      selectedDeviceId,
+      pipCameraId,
+    );
     if (sourceName != null && sourceName.isNotEmpty) {
       pillParts.add(sourceName);
     }
@@ -348,6 +364,7 @@ class _OutputPreviewCardState extends ConsumerState<OutputPreviewCard> {
     final List<VideoDevice> devices =
         ref.watch(visibleVideoDevicesProvider).value ?? const <VideoDevice>[];
     final String? selectedDeviceId = ref.watch(selectedDeviceProvider);
+    final String? pipCameraId = ref.watch(selectedPipCameraProvider);
 
     final bool active = _isActiveState(state);
     final (int width, int height) = _resolveDimensions(negotiated, settings);
@@ -371,6 +388,7 @@ class _OutputPreviewCardState extends ConsumerState<OutputPreviewCard> {
             settings: settings,
             devices: devices,
             selectedDeviceId: selectedDeviceId,
+            pipCameraId: pipCameraId,
           );
 
     return Card(

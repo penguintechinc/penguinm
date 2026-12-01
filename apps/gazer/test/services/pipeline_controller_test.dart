@@ -1401,4 +1401,103 @@ void main() {
       },
     );
   });
+
+  group('UVC + device camera PiP + mic composition', () {
+    final uvcCamera2Device = VideoDevice(
+      id: 'camera:uvc:2',
+      kind: VideoDeviceKind.uvcCamera2,
+      name: 'HDMI Capture Card',
+    );
+    final uvcLibuvcDevice = VideoDevice(
+      id: 'usb:uvc:1002',
+      kind: VideoDeviceKind.uvcLibuvc,
+      name: 'UGREEN HDMI Capture',
+      vendorId: 0x3188,
+      productId: 0x1000,
+    );
+    final usbAudio = AudioDevice(
+      id: 'audio:usb',
+      kind: AudioDeviceKind.usbAudio,
+      name: 'USB audio',
+    );
+
+    test(
+      'UVC + pipVideoDeviceId=camera:front + AudioSourceChoice.mic forwards PiP and device mic',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.mic),
+          devices: [backCamera, uvcCamera2Device],
+          videoDeviceId: 'camera:uvc:2',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+          pipVideoDeviceId: 'camera:front',
+        );
+
+        final cfg = host.prepareCalls.single;
+        expect(cfg.videoDeviceId, 'camera:uvc:2');
+        expect(cfg.pipVideoDeviceId, 'camera:front');
+        expect(cfg.audioDeviceId, 'audio:mic');
+      },
+    );
+
+    test(
+      'UVC (uvcLibuvc) + pipVideoDeviceId=camera:back forwards camera:back PiP',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.mic),
+          devices: [backCamera, uvcLibuvcDevice],
+          videoDeviceId: 'usb:uvc:1002',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+          pipVideoDeviceId: 'camera:back',
+        );
+
+        final cfg = host.prepareCalls.single;
+        expect(cfg.videoDeviceId, 'usb:uvc:1002');
+        expect(cfg.pipVideoDeviceId, 'camera:back');
+        expect(cfg.audioDeviceId, 'audio:mic');
+      },
+    );
+
+    test(
+      'built-in phone camera strips pipVideoDeviceId to null so camera stays full screen',
+      () async {
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera, uvcCamera2Device],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+          pipVideoDeviceId: 'camera:front',
+        );
+
+        expect(host.prepareCalls.single.pipVideoDeviceId, isNull);
+      },
+    );
+
+    test(
+      'invalid pipVideoDeviceId is stripped to null even when UVC is selected',
+      () async {
+        for (final badPip in <String>[
+          'camera:uvc:2',
+          'camera:front,camera:back',
+          'unknown',
+          '',
+        ]) {
+          await controller.goLive(
+            settingsWith(),
+            devices: [uvcCamera2Device],
+            videoDeviceId: 'camera:uvc:2',
+            flags: flagsWith(),
+            pipVideoDeviceId: badPip,
+          );
+          expect(
+            host.prepareCalls.last.pipVideoDeviceId,
+            isNull,
+            reason: 'badPip=$badPip',
+          );
+          await controller.stop();
+        }
+      },
+    );
+  });
 }

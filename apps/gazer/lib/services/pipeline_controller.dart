@@ -131,6 +131,11 @@ class PipelineController {
   /// Validates [settings], builds a [StreamConfig], and starts streaming
   /// to `TargetValidator.effectiveUrl(settings.target)`.
   ///
+  /// When [videoDeviceId] is a UVC capture device and [pipVideoDeviceId] is
+  /// `'camera:front'` or `'camera:back'`, forwards [pipVideoDeviceId] into
+  /// [StreamConfig.pipVideoDeviceId]; otherwise strips it to `null` so phone
+  /// camera streams stay full screen and invalid PiP IDs never reach native.
+  ///
   /// Throws [ArgumentError] if [TargetValidator.validate] reports any
   /// issue, if [videoDeviceId] is not one of [devices], or if credentials
   /// are set while `FlagKeys.rtmpAuth` is off in [flags]. Adaptive bitrate
@@ -152,6 +157,7 @@ class PipelineController {
     required FeatureFlags flags,
     OutputOrientation orientation = OutputOrientation.landscape,
     List<AudioDevice> audioDevices = const <AudioDevice>[],
+    String? pipVideoDeviceId,
   }) async {
     if (_isDisposed) return;
     if (_goingLive) {
@@ -205,6 +211,11 @@ class PipelineController {
       }
 
       final VideoDeviceKind? videoKind = _kindOf(devices, videoDeviceId);
+      final bool allowPip =
+          SourceSelector.isUvcKind(videoKind) &&
+          (pipVideoDeviceId == 'camera:front' ||
+              pipVideoDeviceId == 'camera:back');
+      final String? effectivePipDeviceId = allowPip ? pipVideoDeviceId : null;
       final OutputOrientation effectiveOrientation =
           SourceSelector.isUvcKind(videoKind)
           ? OutputOrientation.landscape
@@ -219,6 +230,7 @@ class PipelineController {
           selectedVideoKind: videoKind,
           audioDevices: audioDevices,
         ),
+        pipVideoDeviceId: effectivePipDeviceId,
         width: settings.quality.resolution.width,
         height: settings.quality.resolution.height,
         fps: settings.quality.frameRate.value,

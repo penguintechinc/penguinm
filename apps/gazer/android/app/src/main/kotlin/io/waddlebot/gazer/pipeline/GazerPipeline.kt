@@ -225,6 +225,27 @@ class GazerPipeline(
             return PrepareResult(ok = false, error = GazerErrorCode.AUDIO_SOURCE_FAILED, detail = detail)
         }
 
+        val pipDeviceId = config.pipVideoDeviceId
+        if (pipDeviceId != null) {
+            val pipOk =
+                runCatching {
+                    newEngine.configurePipOverlay(
+                        deviceId = pipDeviceId,
+                        streamWidth = negotiated.width.toInt(),
+                        streamHeight = negotiated.height.toInt(),
+                        fps = negotiated.fps.toInt(),
+                    )
+                }.getOrElse { false }
+            if (!pipOk) {
+                runCatching { newEngine.detachPipOverlay() }
+                runCatching { newEngine.release() }
+                runCatching { videoSource.release() }
+                val detail = "configurePipOverlay failed for $pipDeviceId"
+                emitError(GazerErrorCode.CAMERA_UNAVAILABLE, detail)
+                return PrepareResult(ok = false, error = GazerErrorCode.CAMERA_UNAVAILABLE, detail = detail)
+            }
+        }
+
         newEngine.setReTries(0)
         val adaptive = config.adaptiveBitrate
         val adapter =
@@ -485,7 +506,10 @@ class GazerPipeline(
     private fun isPreviewAttachableState(s: NativePipelineState): Boolean =
         s == NativePipelineState.READY || s == NativePipelineState.CONNECTING || s == NativePipelineState.STREAMING
 
-    /** Detaches any attached preview surface BEFORE stopping/releasing [teardown]'s engine (R28: called outside [lock]). */
+    /**
+     * Detaches any attached preview surface and camera PiP overlay BEFORE stopping/releasing
+     * [teardown]'s engine (R28: called outside [lock]).
+     */
     private fun releaseEngine(
         teardown: EngineTeardown,
         stopStreamFirst: Boolean = false,
@@ -494,6 +518,7 @@ class GazerPipeline(
         teardown.previewSurface?.let { surface ->
             runCatching { targetEngine.detachPreviewSurface(surface) }
         }
+        runCatching { targetEngine.detachPipOverlay() }
         if (stopStreamFirst) {
             runCatching { targetEngine.stopStream() }
         }
@@ -506,7 +531,7 @@ class GazerPipeline(
         if (config.fps !in 1L..120L) return "fps out of range: ${config.fps}"
         if (config.videoBitrateKbps <= 0) return "videoBitrateKbps must be positive"
         if (config.audioBitrateKbps <= 0) return "audioBitrateKbps must be positive"
-        return null
+        return validatePipCombination(config.videoDeviceId, config.pipVideoDeviceId)
     }
 
     /** Transitions to ERROR under the lock, then notifies the listener outside it. */

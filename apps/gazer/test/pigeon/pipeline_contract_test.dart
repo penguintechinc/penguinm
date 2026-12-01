@@ -42,8 +42,9 @@ void main() {
 
       test('StreamConfig', () {
         final original = StreamConfig(
-          videoDeviceId: 'camera:back',
+          videoDeviceId: 'camera:uvc:2',
           audioDeviceId: 'audio:mic',
+          pipVideoDeviceId: 'camera:front',
           width: 960,
           height: 540,
           fps: 30,
@@ -55,6 +56,7 @@ void main() {
         final restored = StreamConfig.decode(original.encode());
         expect(restored.videoDeviceId, original.videoDeviceId);
         expect(restored.audioDeviceId, original.audioDeviceId);
+        expect(restored.pipVideoDeviceId, 'camera:front');
         expect(restored.width, original.width);
         expect(restored.height, original.height);
         expect(restored.fps, original.fps);
@@ -62,6 +64,22 @@ void main() {
         expect(restored.adaptiveBitrate, original.adaptiveBitrate);
         expect(restored.audioBitrateKbps, original.audioBitrateKbps);
         expect(restored.orientation, original.orientation);
+
+        final withoutPip = StreamConfig(
+          videoDeviceId: 'camera:back',
+          audioDeviceId: 'audio:mic',
+          width: 960,
+          height: 540,
+          fps: 30,
+          videoBitrateKbps: 2000,
+          adaptiveBitrate: true,
+          audioBitrateKbps: 128,
+          orientation: OutputOrientation.landscape,
+        );
+        expect(
+          StreamConfig.decode(withoutPip.encode()).pipVideoDeviceId,
+          isNull,
+        );
       });
 
       test('StreamTarget', () {

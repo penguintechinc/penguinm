@@ -70,6 +70,23 @@ interface StreamEngine {
      */
     fun detachPreviewSurface(surface: Surface)
 
+    /**
+     * Configures an optional bottom-left Camera2 PiP overlay ([deviceId], `'camera:front'` or
+     * `'camera:back'`) rendered onto the GL output stream of size [streamWidth]x[streamHeight] at
+     * [fps]. Returns true on success, false if unavailable; never throws.
+     */
+    fun configurePipOverlay(
+        deviceId: String,
+        streamWidth: Int,
+        streamHeight: Int,
+        fps: Int,
+    ): Boolean
+
+    /**
+     * Detaches any active Camera2 PiP overlay and clears its GL filter without throwing. Idempotent.
+     */
+    fun detachPipOverlay()
+
     fun release()
 }
 
@@ -108,6 +125,11 @@ class RootEncoderEngine(
     audioSource: AudioSource,
 ) : StreamEngine {
     private val stream = GenericStream(context, connectChecker, videoSource, audioSource)
+    private val pipOverlay =
+        PipOverlayController(
+            cameraTarget = AndroidPipCameraTarget(context),
+            filterTarget = RootEncoderPipFilterTarget(stream::getGlInterface),
+        )
 
     override fun prepareVideo(
         width: Int,
@@ -124,6 +146,7 @@ class RootEncoderEngine(
     ): Boolean = stream.prepareAudio(sampleRate, stereo, bitrateBps)
 
     override fun startStream(url: String) {
+        pipOverlay.ensureArmedBeforeGlStart()
         stream.startStream(url)
     }
 
@@ -163,6 +186,7 @@ class RootEncoderEngine(
                 stream.getGlInterface().attachPreview(surface)
                 stream.getGlInterface().setPreviewResolution(width, height)
             } else {
+                pipOverlay.ensureArmedBeforeGlStart()
                 // Verified (RootEncoder 2.8.1 StreamBase.startPreview bytecode): sets
                 // isOnPreview=true, starts glInterface/videoSource only if not already running
                 // (safe in READY, non-disruptive in CONNECTING/STREAMING), attaches
@@ -184,7 +208,19 @@ class RootEncoderEngine(
         }
     }
 
+    override fun configurePipOverlay(
+        deviceId: String,
+        streamWidth: Int,
+        streamHeight: Int,
+        fps: Int,
+    ): Boolean = runCatching { pipOverlay.configure(deviceId, streamWidth, streamHeight, fps) }.getOrElse { false }
+
+    override fun detachPipOverlay() {
+        runCatching { pipOverlay.detach() }
+    }
+
     override fun release() {
+        pipOverlay.detach()
         stream.release()
     }
 }

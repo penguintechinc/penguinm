@@ -703,6 +703,66 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'shows PiP Overlay row (Off / Front / Back) only when UVC device is selected',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+          VideoDevice(
+            id: 'camera:front',
+            kind: VideoDeviceKind.frontCamera,
+            name: 'Front Camera',
+          ),
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.pumpAndSettle();
+
+        // Phone camera selected -> no PiP Overlay row.
+        expect(find.text('PiP Overlay'), findsNothing);
+
+        // Select UVC -> PiP Overlay defaults to Off.
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        expect(find.text('PiP Overlay'), findsOneWidget);
+        expect(find.text('Off'), findsAtLeastNWidgets(1));
+
+        // Select Front camera PiP -> PiP Overlay shows Front camera.
+        await tester.tap(find.byKey(const Key('pipCameraFront')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(StatusPanel),
+            matching: find.text('Front camera'),
+          ),
+          findsOneWidget,
+        );
+
+        // Switch to Back camera PiP -> PiP Overlay shows Back camera.
+        await tester.tap(find.byKey(const Key('pipCameraBack')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(StatusPanel),
+            matching: find.text('Back camera'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
   });
 
   group('license fetch retry', () {

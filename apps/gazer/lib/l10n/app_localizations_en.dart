@@ -38,6 +38,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sourcePickerEmptyLabel => 'No cameras found';
 
   @override
+  String get pipCameraTitle => 'Camera Overlay (PiP)';
+
+  @override
+  String get pipCameraSubtitle =>
+      'Bottom-left overlay on top of the capture card (one camera at a time)';
+
+  @override
+  String get pipCameraOffLabel => 'Off';
+
+  @override
   String get goLiveButtonLabel => 'Go Live';
 
   @override
@@ -340,6 +350,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String statusPanelUvcDetectedFlagOffLabel(String summary) {
     return 'Detected: $summary (feature flag off)';
   }
+
+  @override
+  String get statusPanelPipCameraLabel => 'PiP Overlay';
 
   @override
   String get statusPanelStreamLabel => 'Stream';

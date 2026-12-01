@@ -400,6 +400,13 @@ data class AudioDevice (
 data class StreamConfig (
   val videoDeviceId: String,
   val audioDeviceId: String,
+  /**
+   * Optional built-in camera ID (`'camera:front'` or `'camera:back'`)
+   * rendered as a bottom-left PiP overlay when a UVC capture device is the
+   * primary [videoDeviceId]; `null` when PiP is off or when a built-in camera
+   * is the primary full-screen source.
+   */
+  val pipVideoDeviceId: String? = null,
   val width: Long,
   val height: Long,
   val fps: Long,
@@ -413,20 +420,22 @@ data class StreamConfig (
     fun fromList(pigeonVar_list: List<Any?>): StreamConfig {
       val videoDeviceId = pigeonVar_list[0] as String
       val audioDeviceId = pigeonVar_list[1] as String
-      val width = pigeonVar_list[2] as Long
-      val height = pigeonVar_list[3] as Long
-      val fps = pigeonVar_list[4] as Long
-      val videoBitrateKbps = pigeonVar_list[5] as Long
-      val adaptiveBitrate = pigeonVar_list[6] as Boolean
-      val audioBitrateKbps = pigeonVar_list[7] as Long
-      val orientation = pigeonVar_list[8] as OutputOrientation
-      return StreamConfig(videoDeviceId, audioDeviceId, width, height, fps, videoBitrateKbps, adaptiveBitrate, audioBitrateKbps, orientation)
+      val pipVideoDeviceId = pigeonVar_list[2] as String?
+      val width = pigeonVar_list[3] as Long
+      val height = pigeonVar_list[4] as Long
+      val fps = pigeonVar_list[5] as Long
+      val videoBitrateKbps = pigeonVar_list[6] as Long
+      val adaptiveBitrate = pigeonVar_list[7] as Boolean
+      val audioBitrateKbps = pigeonVar_list[8] as Long
+      val orientation = pigeonVar_list[9] as OutputOrientation
+      return StreamConfig(videoDeviceId, audioDeviceId, pipVideoDeviceId, width, height, fps, videoBitrateKbps, adaptiveBitrate, audioBitrateKbps, orientation)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
       videoDeviceId,
       audioDeviceId,
+      pipVideoDeviceId,
       width,
       height,
       fps,
@@ -444,13 +453,14 @@ data class StreamConfig (
       return true
     }
     val other = other as StreamConfig
-    return PipelinePigeonUtils.deepEquals(this.videoDeviceId, other.videoDeviceId) && PipelinePigeonUtils.deepEquals(this.audioDeviceId, other.audioDeviceId) && PipelinePigeonUtils.deepEquals(this.width, other.width) && PipelinePigeonUtils.deepEquals(this.height, other.height) && PipelinePigeonUtils.deepEquals(this.fps, other.fps) && PipelinePigeonUtils.deepEquals(this.videoBitrateKbps, other.videoBitrateKbps) && PipelinePigeonUtils.deepEquals(this.adaptiveBitrate, other.adaptiveBitrate) && PipelinePigeonUtils.deepEquals(this.audioBitrateKbps, other.audioBitrateKbps) && PipelinePigeonUtils.deepEquals(this.orientation, other.orientation)
+    return PipelinePigeonUtils.deepEquals(this.videoDeviceId, other.videoDeviceId) && PipelinePigeonUtils.deepEquals(this.audioDeviceId, other.audioDeviceId) && PipelinePigeonUtils.deepEquals(this.pipVideoDeviceId, other.pipVideoDeviceId) && PipelinePigeonUtils.deepEquals(this.width, other.width) && PipelinePigeonUtils.deepEquals(this.height, other.height) && PipelinePigeonUtils.deepEquals(this.fps, other.fps) && PipelinePigeonUtils.deepEquals(this.videoBitrateKbps, other.videoBitrateKbps) && PipelinePigeonUtils.deepEquals(this.adaptiveBitrate, other.adaptiveBitrate) && PipelinePigeonUtils.deepEquals(this.audioBitrateKbps, other.audioBitrateKbps) && PipelinePigeonUtils.deepEquals(this.orientation, other.orientation)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
     result = 31 * result + PipelinePigeonUtils.deepHash(this.videoDeviceId)
     result = 31 * result + PipelinePigeonUtils.deepHash(this.audioDeviceId)
+    result = 31 * result + PipelinePigeonUtils.deepHash(this.pipVideoDeviceId)
     result = 31 * result + PipelinePigeonUtils.deepHash(this.width)
     result = 31 * result + PipelinePigeonUtils.deepHash(this.height)
     result = 31 * result + PipelinePigeonUtils.deepHash(this.fps)
@@ -461,7 +471,7 @@ data class StreamConfig (
     return result
   }
   override fun toString(): String {
-    return "StreamConfig(videoDeviceId=$videoDeviceId, audioDeviceId=$audioDeviceId, width=$width, height=$height, fps=$fps, videoBitrateKbps=$videoBitrateKbps, adaptiveBitrate=$adaptiveBitrate, audioBitrateKbps=$audioBitrateKbps, orientation=$orientation)"
+    return "StreamConfig(videoDeviceId=$videoDeviceId, audioDeviceId=$audioDeviceId, pipVideoDeviceId=$pipVideoDeviceId, width=$width, height=$height, fps=$fps, videoBitrateKbps=$videoBitrateKbps, adaptiveBitrate=$adaptiveBitrate, audioBitrateKbps=$audioBitrateKbps, orientation=$orientation)"
   }
 }
 
@@ -1071,7 +1081,7 @@ class GazerFlutterApi(private val binaryMessenger: BinaryMessenger, private val 
           }
         } else {
           continuation.resumeWithException(PipelinePigeonUtils.createConnectionError(channelName))
-        }
+        } 
       }
     }
   }
@@ -1091,7 +1101,7 @@ class GazerFlutterApi(private val binaryMessenger: BinaryMessenger, private val 
           }
         } else {
           continuation.resumeWithException(PipelinePigeonUtils.createConnectionError(channelName))
-        }
+        } 
       }
     }
   }
@@ -1111,7 +1121,7 @@ class GazerFlutterApi(private val binaryMessenger: BinaryMessenger, private val 
           }
         } else {
           continuation.resumeWithException(PipelinePigeonUtils.createConnectionError(channelName))
-        }
+        } 
       }
     }
   }
@@ -1131,7 +1141,7 @@ class GazerFlutterApi(private val binaryMessenger: BinaryMessenger, private val 
           }
         } else {
           continuation.resumeWithException(PipelinePigeonUtils.createConnectionError(channelName))
-        }
+        } 
       }
     }
   }
@@ -1151,7 +1161,7 @@ class GazerFlutterApi(private val binaryMessenger: BinaryMessenger, private val 
           }
         } else {
           continuation.resumeWithException(PipelinePigeonUtils.createConnectionError(channelName))
-        }
+        } 
       }
     }
   }

@@ -60,6 +60,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required FeatureFlags flags,
     required OutputOrientation orientation,
     required String videoDeviceId,
+    String? pipVideoDeviceId,
   }) async {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -68,6 +69,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         settings,
         devices: devices,
         videoDeviceId: videoDeviceId,
+        pipVideoDeviceId: pipVideoDeviceId,
         flags: flags,
         orientation: orientation,
         audioDevices: audioDevices,
@@ -94,6 +96,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required List<AudioDevice> audioDevices,
     required FeatureFlags flags,
     required String videoDeviceId,
+    String? pipVideoDeviceId,
   }) async {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final PermissionGate gate = ref.read(permissionGateProvider);
@@ -109,6 +112,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           audioDevices: audioDevices,
           flags: flags,
           videoDeviceId: videoDeviceId,
+          pipVideoDeviceId: pipVideoDeviceId,
         );
       case PermissionOutcome.denied:
         ScaffoldMessenger.of(context).showSnackBar(
@@ -123,6 +127,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 audioDevices: audioDevices,
                 flags: flags,
                 videoDeviceId: videoDeviceId,
+                pipVideoDeviceId: pipVideoDeviceId,
               ),
             ),
           ),
@@ -176,6 +181,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required List<AudioDevice> audioDevices,
     required FeatureFlags flags,
     required String videoDeviceId,
+    String? pipVideoDeviceId,
   }) async {
     final bool isUvc = devices
         .where((VideoDevice d) => d.id == videoDeviceId)
@@ -194,6 +200,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         audioDevices: audioDevices,
         flags: flags,
         videoDeviceId: videoDeviceId,
+        pipVideoDeviceId: null,
         orientation: orientation,
       );
       return;
@@ -216,6 +223,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               audioDevices: audioDevices,
               flags: flags,
               videoDeviceId: videoDeviceId,
+              pipVideoDeviceId: pipVideoDeviceId,
             ),
           ),
         ),
@@ -229,6 +237,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       audioDevices: audioDevices,
       flags: flags,
       videoDeviceId: videoDeviceId,
+      pipVideoDeviceId: pipVideoDeviceId,
       orientation: orientation,
     );
   }
@@ -292,6 +301,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final PipelineState state =
         ref.watch(pipelineStateProvider).value ?? controller.current;
     final String? selectedDeviceId = ref.watch(selectedDeviceProvider);
+    final String? rawPipCameraId = ref.watch(selectedPipCameraProvider);
+    final bool uvcSelected = devices
+        .where((VideoDevice d) => d.id == selectedDeviceId)
+        .any((VideoDevice d) => SourceSelector.isUvcKind(d.kind));
+    final bool hasFrontCamera = devices.any(
+      (VideoDevice d) => d.id == 'camera:front',
+    );
+    final bool hasBackCamera = devices.any(
+      (VideoDevice d) => d.id == 'camera:back',
+    );
+    final String? effectivePipCameraId =
+        (uvcSelected &&
+            rawPipCameraId != null &&
+            devices.any((VideoDevice d) => d.id == rawPipCameraId))
+        ? rawPipCameraId
+        : null;
 
     // `ref.listen`, not an assignment in `build()`: latching the default
     // selection is a state mutation, and doing it inline made `build()`
@@ -359,6 +384,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onSelected: (String id) =>
                           ref.read(selectedDeviceProvider.notifier).select(id),
                     ),
+                    if (uvcSelected && (hasFrontCamera || hasBackCamera))
+                      _PipCameraSelector(
+                        selectedId: effectivePipCameraId,
+                        hasFrontCamera: hasFrontCamera,
+                        hasBackCamera: hasBackCamera,
+                        onSelected: (String? id) => ref
+                            .read(selectedPipCameraProvider.notifier)
+                            .select(id),
+                      ),
                     if (flags.isEnabled(FlagKeys.waddlesLogin)) ...<Widget>[
                       const SizedBox(height: 8),
                       Align(
@@ -417,6 +451,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           // Promoted non-null by `canGoLive`'s own
                           // `selectedDeviceId != null` conjunct.
                           videoDeviceId: selectedDeviceId,
+                          pipVideoDeviceId: effectivePipCameraId,
                         )
                       : null,
                   child: Text(l10n.goLiveButtonLabel),
@@ -455,6 +490,78 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             )
           : controls,
+    );
+  }
+}
+
+/// Optional bottom-left device camera PiP overlay selector shown only when a
+/// UVC capture card is selected.
+///
+/// Mutually exclusive (`Off`, `Front camera`, or `Back camera`) so front and
+/// back device cameras can never both be active simultaneously.
+class _PipCameraSelector extends StatelessWidget {
+  const _PipCameraSelector({
+    required this.selectedId,
+    required this.hasFrontCamera,
+    required this.hasBackCamera,
+    required this.onSelected,
+  });
+
+  final String? selectedId;
+  final bool hasFrontCamera;
+  final bool hasBackCamera;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ThemeData theme = Theme.of(context);
+    return Card(
+      key: const Key('pipCameraSelector'),
+      margin: const EdgeInsets.only(top: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(l10n.pipCameraTitle, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 2),
+            Text(
+              l10n.pipCameraSubtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: <Widget>[
+                ChoiceChip(
+                  key: const Key('pipCameraOff'),
+                  label: Text(l10n.pipCameraOffLabel),
+                  selected: selectedId == null,
+                  onSelected: (_) => onSelected(null),
+                ),
+                if (hasFrontCamera)
+                  ChoiceChip(
+                    key: const Key('pipCameraFront'),
+                    label: Text(l10n.sourceFrontCameraLabel),
+                    selected: selectedId == 'camera:front',
+                    onSelected: (_) => onSelected('camera:front'),
+                  ),
+                if (hasBackCamera)
+                  ChoiceChip(
+                    key: const Key('pipCameraBack'),
+                    label: Text(l10n.sourceBackCameraLabel),
+                    selected: selectedId == 'camera:back',
+                    onSelected: (_) => onSelected('camera:back'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

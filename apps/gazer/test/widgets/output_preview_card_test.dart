@@ -47,6 +47,14 @@ class _FixedSelectedDevice extends SelectedDevice {
   String? build() => _initial;
 }
 
+class _FixedPipCamera extends SelectedPipCameraNotifier {
+  _FixedPipCamera(this._initial);
+  final String? _initial;
+
+  @override
+  String? build() => _initial;
+}
+
 Future<void> _pumpCard(
   WidgetTester tester, {
   required FakeGazerHostApi hostApi,
@@ -55,6 +63,7 @@ Future<void> _pumpCard(
   GazerSettings? settings,
   List<VideoDevice>? devices,
   String? selectedDeviceId,
+  String? pipCameraId,
   Size size = const Size(420, 844),
   bool includeCard = true,
 }) async {
@@ -114,6 +123,7 @@ Future<void> _pumpCard(
     selectedDeviceProvider.overrideWith(
       () => _FixedSelectedDevice(selectedDeviceId ?? 'camera:back'),
     ),
+    selectedPipCameraProvider.overrideWith(() => _FixedPipCamera(pipCameraId)),
   ];
 
   await tester.pumpWidget(
@@ -326,6 +336,26 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'UVC primary + Front/Back PiP appends PiP label to overlay pill',
+    (WidgetTester tester) async {
+      final FakeGazerHostApi hostApi = FakeGazerHostApi();
+      await _pumpCard(
+        tester,
+        hostApi: hostApi,
+        stateStream: Stream<PipelineState>.value(const StreamingState()),
+        selectedDeviceId: 'camera:uvc:2',
+        pipCameraId: 'camera:front',
+      );
+      expect(
+        find.text(
+          'Streaming · Elgato Cam Link + Front camera · ingest.waddles.app',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets(
     'Hide/Show toggle detaches and re-attaches without stopping the stream',

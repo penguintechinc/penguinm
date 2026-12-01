@@ -36,3 +36,33 @@ class SelectedDevice extends Notifier<String?> {
 final selectedDeviceProvider = NotifierProvider<SelectedDevice, String?>(
   SelectedDevice.new,
 );
+
+/// Optional built-in camera overlay (`'camera:front'` or `'camera:back'`)
+/// composited as a bottom-left PiP over a primary UVC capture feed, or `null`
+/// when PiP is off.
+///
+/// Mutually exclusive by construction: only `null`, `'camera:front'`, or
+/// `'camera:back'` can ever be stored, so front and back can never both be
+/// active simultaneously. Not autoDispose so the pick survives navigating to
+/// Settings and back.
+class SelectedPipCameraNotifier extends Notifier<String?> {
+  static const String frontCameraId = 'camera:front';
+  static const String backCameraId = 'camera:back';
+
+  @override
+  String? build() => null;
+
+  /// Selects `'camera:front'`, `'camera:back'`, or `null` (Off); ignores any
+  /// other value so invalid or multi-camera combinations cannot enter state.
+  void select(String? id) {
+    if (id == null || id == frontCameraId || id == backCameraId) {
+      state = id;
+    }
+  }
+}
+
+/// Riverpod entry point for [SelectedPipCameraNotifier].
+final selectedPipCameraProvider =
+    NotifierProvider<SelectedPipCameraNotifier, String?>(
+      SelectedPipCameraNotifier.new,
+    );

@@ -1098,6 +1098,115 @@ void main() {
       );
     },
   );
+
+  group('PiP camera overlay', () {
+    testWidgets(
+      'PiP selector hides for phone cameras, shows for UVC, and forwards selected front/back PiP + device mic on Go Live',
+      (WidgetTester tester) async {
+        hostApi
+          ..videoDevices = <VideoDevice>[
+            VideoDevice(
+              id: 'camera:back',
+              kind: VideoDeviceKind.backCamera,
+              name: 'Back Camera',
+            ),
+            VideoDevice(
+              id: 'camera:front',
+              kind: VideoDeviceKind.frontCamera,
+              name: 'Front Camera',
+            ),
+            VideoDevice(
+              id: 'usb:uvc:42',
+              kind: VideoDeviceKind.uvcLibuvc,
+              name: 'UGREEN HDMI',
+              vendorId: 0x534d,
+              productId: 0x2130,
+            ),
+          ]
+          ..audioDevices = <AudioDevice>[
+            AudioDevice(
+              id: 'audio:usb',
+              kind: AudioDeviceKind.usbAudio,
+              name: 'USB audio',
+            ),
+            AudioDevice(
+              id: 'audio:mic',
+              kind: AudioDeviceKind.mic,
+              name: 'Phone mic',
+            ),
+          ]
+          ..requestUsbPermissionResult = true;
+        settingsRepo = FakeSettingsRepository(
+          GazerSettings.defaults().copyWith(
+            target: const StreamTargetSettings(
+              url: 'rtmp://example.com/live/mystream',
+            ),
+            audio: AudioSourceChoice.mic,
+          ),
+        );
+
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(license: license(flagsSet: true)),
+        );
+        await tester.pumpAndSettle();
+
+        // Phone camera selected by default -> full screen, no PiP selector.
+        expect(find.byKey(const Key('pipCameraSelector')), findsNothing);
+
+        // Select UVC capture card -> PiP selector appears with Off, Front, Back.
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pipCameraSelector')), findsOneWidget);
+        expect(find.byKey(const Key('pipCameraOff')), findsOneWidget);
+        expect(find.byKey(const Key('pipCameraFront')), findsOneWidget);
+        expect(find.byKey(const Key('pipCameraBack')), findsOneWidget);
+
+        // Pick Front camera PiP and go live -> sends UVC + front PiP + device mic.
+        await tester.tap(find.byKey(const Key('pipCameraFront')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+
+        expect(hostApi.prepareCalls, hasLength(1));
+        expect(hostApi.prepareCalls.last.videoDeviceId, 'usb:uvc:42');
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, 'camera:front');
+        expect(hostApi.prepareCalls.last.audioDeviceId, 'audio:mic');
+
+        // Switching to Back camera PiP replaces Front (never both) on next Go Live.
+        await tester.tap(find.byKey(const Key('stopButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pipCameraBack')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        expect(hostApi.prepareCalls, hasLength(2));
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, 'camera:back');
+
+        // Turning PiP Off sends null.
+        await tester.tap(find.byKey(const Key('stopButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pipCameraOff')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, isNull);
+
+        // Switching back to built-in Back Camera hides PiP selector and strips PiP.
+        await tester.tap(find.byKey(const Key('stopButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pipCameraFront')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('backCameraOption')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pipCameraSelector')), findsNothing);
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        expect(hostApi.prepareCalls.last.videoDeviceId, 'camera:back');
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, isNull);
+      },
+    );
+  });
 }
 
 class _HomeWaddlesStore implements WaddlesSessionStore {

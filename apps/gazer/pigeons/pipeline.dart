@@ -76,6 +76,12 @@ class AudioDevice {
 class StreamConfig {
   late String videoDeviceId;
   late String audioDeviceId;
+
+  /// Optional built-in camera ID (`'camera:front'` or `'camera:back'`)
+  /// rendered as a bottom-left PiP overlay when a UVC capture device is the
+  /// primary [videoDeviceId]; `null` when PiP is off or when a built-in camera
+  /// is the primary full-screen source.
+  String? pipVideoDeviceId;
   late int width;
   late int height;
   late int fps;

@@ -13,6 +13,11 @@ void main() {
     kind: AudioDeviceKind.usbAudio,
     name: 'USB audio',
   );
+  final micDevice = AudioDevice(
+    id: 'audio:mic',
+    kind: AudioDeviceKind.mic,
+    name: 'Phone Microphone',
+  );
 
   group('AudioSourceSelector.deviceIdFor (table-driven)', () {
     final cases =
@@ -47,7 +52,7 @@ void main() {
           'mic is explicit for uvcLibuvc even when USB audio is present': (
             choice: AudioSourceChoice.mic,
             videoKind: VideoDeviceKind.uvcLibuvc,
-            audioDevices: [usbAudioDevice],
+            audioDevices: [usbAudioDevice, micDevice],
             expected: 'audio:mic',
           ),
           'explicit usbAudio resolves to audio:usb when present': (

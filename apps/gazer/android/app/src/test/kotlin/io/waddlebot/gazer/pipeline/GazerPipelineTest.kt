@@ -65,6 +65,7 @@ class GazerPipelineTest {
         every { engine.prepareAudio(any(), any(), any()) } returns true
         every { engine.hasCongestion(20f) } returns false
         every { engine.attachPreviewSurface(any(), any(), any()) } returns true
+        every { engine.configurePipOverlay(any(), any(), any(), any()) } returns true
         videoSources = mockk(relaxed = true)
         every { videoSources.create(any()) } returns mockk<VideoSource>(relaxed = true)
         every { videoSources.negotiate(any(), any(), any(), any()) } answers {
@@ -1200,6 +1201,7 @@ class GazerPipelineTest {
         // Invalid start() while STREAMING moves state to ERROR while leaving engine non-null.
         clearMocks(engine, answers = false)
         every { engine.attachPreviewSurface(any(), any(), any()) } returns true
+        every { engine.configurePipOverlay(any(), any(), any(), any()) } returns true
         pipeline.prepare(validConfig)
         pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
         pipeline.onConnectionSuccess()
@@ -1207,6 +1209,74 @@ class GazerPipelineTest {
         assertEquals(NativePipelineState.ERROR, pipeline.state)
         assertFalse(pipeline.attachPreview(surface, 1280, 720))
         verify(exactly = 0) { engine.attachPreviewSurface(any(), any(), any()) }
+    }
+
+    @Test
+    fun `prepare with UVC primary and front or back PiP plus device mic configures PiP and tears down cleanly`() {
+        val uvcSource = mockk<VideoSource>(relaxed = true)
+        every { videoSources.create("usb:uvc:1") } returns uvcSource
+        every { videoSources.negotiate("usb:uvc:1", 1280L, 720L, 30L) } returns NegotiatedFormat(1280L, 720L, 30L, "MJPEG")
+
+        val frontPipConfig =
+            validConfig.copy(
+                videoDeviceId = "usb:uvc:1",
+                audioDeviceId = "audio:mic",
+                pipVideoDeviceId = "camera:front",
+            )
+        val result = pipeline.prepare(frontPipConfig)
+        assertTrue(result.ok)
+        verify(exactly = 1) { engine.prepareVideo(1280, 720, 2_000_000, 30, 0) }
+        verify(exactly = 1) { engine.configurePipOverlay("camera:front", 1280, 720, 30) }
+        verify(exactly = 1) { audioSources.create("audio:mic") }
+
+        pipeline.start(StreamTarget(url = "rtmp://example.com/live/key"))
+        pipeline.onConnectionSuccess()
+        pipeline.stop()
+
+        verifyOrder {
+            engine.detachPipOverlay()
+            engine.stopStream()
+            engine.release()
+        }
+    }
+
+    @Test
+    fun `prepare rejects invalid PiP combinations and reports CAMERA_UNAVAILABLE when PiP configuration fails`() {
+        // Non-UVC primary + PiP rejected loudly before creating sources/engines.
+        val nonUvcWithPip = validConfig.copy(videoDeviceId = "camera:back", pipVideoDeviceId = "camera:front")
+        val nonUvcResult = pipeline.prepare(nonUvcWithPip)
+        assertFalse(nonUvcResult.ok)
+        assertEquals(GazerErrorCode.ENCODER_FAILED, nonUvcResult.error)
+        verify(exactly = 0) { engine.configurePipOverlay(any(), any(), any(), any()) }
+
+        // Invalid PiP ID rejected loudly.
+        val badPipId = validConfig.copy(videoDeviceId = "usb:uvc:1", pipVideoDeviceId = "camera:both")
+        val badPipResult = pipeline.prepare(badPipId)
+        assertFalse(badPipResult.ok)
+        assertEquals(GazerErrorCode.ENCODER_FAILED, badPipResult.error)
+
+        // PiP camera unavailable -> CAMERA_UNAVAILABLE and releases engine + source.
+        val uvcSource = mockk<VideoSource>(relaxed = true)
+        every { videoSources.create("camera:uvc:2") } returns uvcSource
+        every { engine.configurePipOverlay("camera:back", 1280, 720, 30) } returns false
+        val backPipConfig = validConfig.copy(videoDeviceId = "camera:uvc:2", pipVideoDeviceId = "camera:back")
+        val unavailable = pipeline.prepare(backPipConfig)
+        assertFalse(unavailable.ok)
+        assertEquals(GazerErrorCode.CAMERA_UNAVAILABLE, unavailable.error)
+        verify(exactly = 1) { engine.detachPipOverlay() }
+        verify(exactly = 1) { engine.release() }
+        verify(exactly = 1) { uvcSource.release() }
+
+        // PiP configuration throw -> caught defensively, CAMERA_UNAVAILABLE + cleanup.
+        clearMocks(engine, uvcSource, answers = false)
+        every { engine.prepareVideo(any(), any(), any(), any(), any()) } returns true
+        every { engine.prepareAudio(any(), any(), any()) } returns true
+        every { engine.configurePipOverlay("camera:front", 1280, 720, 30) } throws RuntimeException("hal down")
+        val thrown = pipeline.prepare(validConfig.copy(videoDeviceId = "camera:uvc:2", pipVideoDeviceId = "camera:front"))
+        assertFalse(thrown.ok)
+        assertEquals(GazerErrorCode.CAMERA_UNAVAILABLE, thrown.error)
+        verify(exactly = 1) { engine.release() }
+        verify(exactly = 1) { uvcSource.release() }
     }
 
     /**

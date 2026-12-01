@@ -148,6 +148,24 @@ abstract class AppLocalizations {
   /// **'No cameras found'**
   String get sourcePickerEmptyLabel;
 
+  /// No description provided for @pipCameraTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera Overlay (PiP)'**
+  String get pipCameraTitle;
+
+  /// No description provided for @pipCameraSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom-left overlay on top of the capture card (one camera at a time)'**
+  String get pipCameraSubtitle;
+
+  /// No description provided for @pipCameraOffLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get pipCameraOffLabel;
+
   /// No description provided for @goLiveButtonLabel.
   ///
   /// In en, this message translates to:
@@ -673,6 +691,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Detected: {summary} (feature flag off)'**
   String statusPanelUvcDetectedFlagOffLabel(String summary);
+
+  /// No description provided for @statusPanelPipCameraLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'PiP Overlay'**
+  String get statusPanelPipCameraLabel;
 
   /// No description provided for @statusPanelStreamLabel.
   ///
