@@ -38,6 +38,13 @@ class _FakeWaddlesClient extends WaddlesClient {
   bool? lastRotateFlag;
   Object? keyActionError;
   WaddlesKeyMintResult? keyActionResult;
+  StreamingBridge? createBridgeResult;
+  Object? createBridgeError;
+  bool? lastForceCutFlag;
+  String? lastForceCutBridgeId;
+  Object? forceCutError;
+  String? lastDeletedBridgeId;
+  Object? deleteBridgeError;
 
   @override
   Future<List<WaddlesDestination>> fetchDestinations(
@@ -71,6 +78,58 @@ class _FakeWaddlesClient extends WaddlesClient {
   @override
   Future<void> logout(WaddlesSession session) async {
     logoutCalls += 1;
+  }
+
+  @override
+  Future<StreamingBridge> createStreamingBridge({
+    required WaddlesSession session,
+    required String communityId,
+    required BridgePlatform platform,
+    required String rtmpUrl,
+    required String streamKey,
+    BridgeResolution maxResolution = BridgeResolution.p1080,
+    bool forceCut = false,
+  }) async {
+    final Object? error = createBridgeError;
+    if (error != null) throw error;
+    return createBridgeResult ??
+        StreamingBridge(
+          id: '00000000-0000-0000-0000-000000000777',
+          platform: platform,
+          rtmpUrl: StreamingBridge.redactRtmpUrl(rtmpUrl),
+          maxResolution: maxResolution,
+          forceCut: forceCut,
+        );
+  }
+
+  @override
+  Future<StreamingBridge> setStreamingBridgeForceCut({
+    required WaddlesSession session,
+    required String communityId,
+    required String bridgeId,
+    bool? forceCut,
+  }) async {
+    lastForceCutBridgeId = bridgeId;
+    lastForceCutFlag = forceCut;
+    final Object? error = forceCutError;
+    if (error != null) throw error;
+    return StreamingBridge(
+      id: bridgeId,
+      platform: BridgePlatform.twitch,
+      rtmpUrl: 'rtmp://live.twitch.tv',
+      forceCut: forceCut ?? false,
+    );
+  }
+
+  @override
+  Future<void> deleteStreamingBridge({
+    required WaddlesSession session,
+    required String communityId,
+    required String bridgeId,
+  }) async {
+    lastDeletedBridgeId = bridgeId;
+    final Object? error = deleteBridgeError;
+    if (error != null) throw error;
   }
 }
 
@@ -470,6 +529,241 @@ void main() {
       await tester.pumpAndSettle();
       expect(picked, rtmpDest);
       expect(find.byKey(const Key('waddlesSheetCloseButton')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'displays streaming bridges, creates a bridge via Add Bridge, toggles force cut, and confirms deletion',
+    (WidgetTester tester) async {
+      const StreamingBridge bridge = StreamingBridge(
+        id: '00000000-0000-0000-0000-000000000b01',
+        platform: BridgePlatform.twitch,
+        rtmpUrl: 'rtmp://live.twitch.tv',
+        maxResolution: BridgeResolution.p1080,
+        enabled: false,
+        forceCut: false,
+      );
+      store.stored = sampleSession;
+      client.destinations = <WaddlesDestination>[
+        rtmpDest.copyWith(forwardingBridges: const <StreamingBridge>[bridge]),
+      ];
+
+      await pumpSection(tester);
+      expect(find.text('Streaming bridges'), findsOneWidget);
+      expect(find.text('Twitch · 1080p'), findsOneWidget);
+      expect(find.text('Disabled'), findsOneWidget);
+      expect(find.text('rtmp://live.twitch.tv'), findsOneWidget);
+
+      // Toggle force cut -> calls API, updates, shows confirmation SnackBar.
+      await tester.tap(
+        find.byKey(
+          const Key(
+            'waddlesBridgeForceCut_00000000-0000-0000-0000-000000000b01',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        client.lastForceCutBridgeId,
+        '00000000-0000-0000-0000-000000000b01',
+      );
+      expect(client.lastForceCutFlag, isTrue);
+      expect(find.text('Force cut updated (Twitch).'), findsOneWidget);
+
+      // Cancel delete -> does not call deleteStreamingBridge.
+      await tester.tap(
+        find.byKey(
+          const Key('waddlesBridgeDelete_00000000-0000-0000-0000-000000000b01'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('waddlesBridgeDeleteDialog')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('waddlesBridgeDeleteCancelButton')),
+      );
+      await tester.pumpAndSettle();
+      expect(client.lastDeletedBridgeId, isNull);
+
+      // Confirm delete -> calls deleteStreamingBridge and notifies user.
+      await tester.tap(
+        find.byKey(
+          const Key('waddlesBridgeDelete_00000000-0000-0000-0000-000000000b01'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('waddlesBridgeDeleteConfirmButton')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        client.lastDeletedBridgeId,
+        '00000000-0000-0000-0000-000000000b01',
+      );
+      expect(find.text('Streaming bridge removed.'), findsOneWidget);
+
+      // Add Bridge dialog creates a bridge and shows confirmation SnackBar.
+      await tester.tap(find.byKey(const Key('waddlesAddBridge_rtmp-1')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('waddlesBridgeStreamKeyField')),
+        'test-key-0000',
+      );
+      await tester.tap(find.byKey(const Key('waddlesBridgeSubmitButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('Streaming bridge created (Twitch).'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'handles streaming bridge force-cut/delete API errors and expired sessions',
+    (WidgetTester tester) async {
+      const StreamingBridge bridge = StreamingBridge(
+        id: '00000000-0000-0000-0000-000000000b02',
+        platform: BridgePlatform.youtube,
+        rtmpUrl: 'rtmp://a.rtmp.youtube.com',
+      );
+      store.stored = sampleSession;
+      client.destinations = <WaddlesDestination>[
+        rtmpDest.copyWith(forwardingBridges: const <StreamingBridge>[bridge]),
+      ];
+      client.forceCutError = StateError('unexpected');
+      client.deleteBridgeError = const WaddlesApiException(
+        'blocked',
+        kind: WaddlesApiErrorKind.accessBlocked,
+        statusCode: 403,
+      );
+
+      await pumpSection(tester);
+      await tester.tap(
+        find.byKey(
+          const Key(
+            'waddlesBridgeForceCut_00000000-0000-0000-0000-000000000b02',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Could not update force cut. Please try again.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(
+          const Key('waddlesBridgeDelete_00000000-0000-0000-0000-000000000b02'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('waddlesBridgeDeleteConfirmButton')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Access blocked by server or firewall (HTTP 403). Check Cloudflare Access or network permissions.',
+        ),
+        findsOneWidget,
+      );
+
+      client.forceCutError = const WaddlesAuthException(
+        WaddlesAuthErrorKind.sessionExpired,
+        'expired',
+      );
+      await tester.tap(
+        find.byKey(
+          const Key(
+            'waddlesBridgeForceCut_00000000-0000-0000-0000-000000000b02',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(store.stored, isNull);
+    },
+  );
+
+  testWidgets(
+    'unconfigured community renders + Create Gateway, avoids false Selected badge, and provisions gateway + stream key',
+    (WidgetTester tester) async {
+      const WaddlesDestination unconfiguredDest = WaddlesDestination(
+        id: 'ingest:c9',
+        communityId: 'c9',
+        communityName: 'New Community',
+        label: 'New Community Broadcast',
+        protocol: StreamingProtocol.rtmp,
+        url: '',
+        kind: WaddlesEndpointKind.broadcastIngest,
+        streamKeySet: false,
+        enabled: false,
+        canManageKey: true,
+        configExists: false,
+      );
+      store.stored = sampleSession;
+      client.destinations = <WaddlesDestination>[unconfiguredDest];
+      client.keyActionResult = WaddlesKeyMintResult(
+        destination: unconfiguredDest.copyWith(
+          url: 'rtmp://ingest.waddles.app/live',
+          streamKeySet: true,
+          streamKeyFingerprint: 'fp-gateway',
+          enabled: true,
+          configExists: true,
+        ),
+        streamKey: 'test-key-gateway',
+      );
+
+      WaddlesDestination? selected;
+      String? appliedKey;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            waddlesSessionStoreProvider.overrideWithValue(store),
+            waddlesClientProvider.overrideWithValue(client),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: WaddlesDestinationsSection(
+                  currentTargetUrl: '',
+                  onDestinationSelected:
+                      (WaddlesDestination d, {String? mintedStreamKey}) {
+                        selected = d;
+                        appliedKey = mintedStreamKey;
+                      },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('No streaming gateway configured for this community yet.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('waddlesSelectedBadge_ingest:c9')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('waddlesSelect_ingest:c9')), findsNothing);
+      expect(find.byKey(const Key('waddlesAddBridge_ingest:c9')), findsNothing);
+      expect(find.text('Create Gateway'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('waddlesKeyAction_ingest:c9')));
+      await tester.pumpAndSettle();
+
+      expect(client.lastRotateFlag, isFalse);
+      expect(selected?.configExists, isTrue);
+      expect(selected?.url, 'rtmp://ingest.waddles.app/live');
+      expect(appliedKey, 'test-key-gateway');
+      expect(
+        find.text('Streaming gateway created and applied.'),
+        findsOneWidget,
+      );
     },
   );
 }

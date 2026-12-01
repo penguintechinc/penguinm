@@ -48,7 +48,8 @@ enum WaddlesApiErrorKind {
   endpointNotFound(5),
   rateLimited(6),
   serverUnavailable(7),
-  unexpectedResponse(8);
+  unexpectedResponse(8),
+  featureNotEnabled(9);
 
   const WaddlesApiErrorKind(this.code);
 
@@ -57,6 +58,7 @@ enum WaddlesApiErrorKind {
 
   /// Maps a non-2xx HTTP [statusCode] to its structured [WaddlesApiErrorKind].
   static WaddlesApiErrorKind fromStatusCode(int statusCode) {
+    if (statusCode == 402) return WaddlesApiErrorKind.featureNotEnabled;
     if (statusCode == 403) return WaddlesApiErrorKind.accessBlocked;
     if (statusCode == 404) return WaddlesApiErrorKind.endpointNotFound;
     if (statusCode == 429) return WaddlesApiErrorKind.rateLimited;
@@ -567,6 +569,7 @@ class WaddlesClient {
         enabled: config?['enabled'] is bool
             ? config!['enabled'] as bool
             : destination.enabled,
+        configExists: true,
       );
 
       outcome = 'success';
@@ -648,6 +651,318 @@ class WaddlesClient {
       span.end();
       GazerLog.info('waddles.logout', <String, Object?>{'host': host});
       GazerTelemetry.counter('gazer.waddles.logout');
+    }
+  }
+
+  /// Creates an outbound RTMP/RTMPS streaming bridge on Waddles for
+  /// [communityId] via `POST /api/v1/admin/{communityId}/streams/destinations`.
+  ///
+  /// Validates [rtmpUrl] (`rtmp://` or `rtmps://`, `<= 1024` chars) and
+  /// [streamKey] (non-empty trimmed, `<= 500` chars) client-side before sending
+  /// any request; never logs or persists [streamKey] or unredacted [rtmpUrl].
+  Future<StreamingBridge> createStreamingBridge({
+    required WaddlesSession session,
+    required String communityId,
+    required BridgePlatform platform,
+    required String rtmpUrl,
+    required String streamKey,
+    BridgeResolution maxResolution = BridgeResolution.p1080,
+    bool forceCut = false,
+  }) async {
+    final Uri baseUri = normalizeServerUrl(session.serverUrl);
+    final Stopwatch stopwatch = Stopwatch()..start();
+    final Span span = GazerTelemetry.startSpan('gazer.waddles.bridge_create');
+    String outcome = 'error';
+    String safeCommunityId = '';
+    String? createdBridgeId;
+
+    try {
+      safeCommunityId = _validatePathId(communityId, 'community ID');
+      final String trimmedUrl = _validateRtmpBridgeUrl(rtmpUrl);
+      final String trimmedKey = streamKey.trim();
+      if (trimmedKey.isEmpty || trimmedKey.length > 500) {
+        throw const WaddlesApiException(
+          'Invalid stream key for streaming bridge',
+          kind: WaddlesApiErrorKind.unexpectedResponse,
+        );
+      }
+
+      final http.Response response = await _client
+          .post(
+            _endpoint(
+              baseUri,
+              '/api/v1/admin/$safeCommunityId/streams/destinations',
+            ),
+            headers: _authHeaders(session.token),
+            body: jsonEncode(<String, Object?>{
+              'platform': platform.wireName,
+              'rtmp_url': trimmedUrl,
+              'stream_key': trimmedKey,
+              'max_resolution': maxResolution.wireName,
+              'video_codec': 'h264',
+              'enabled': true,
+              'force_cut': forceCut,
+            }),
+          )
+          .timeout(_timeout);
+
+      final StreamingBridge bridge = _decodeBridgeMutationResponse(
+        response,
+        failureMessage: 'Create streaming bridge failed',
+        fallbackPlatform: platform,
+        fallbackRtmpUrl: trimmedUrl,
+        fallbackMaxResolution: maxResolution,
+        fallbackForceCut: forceCut,
+      );
+      createdBridgeId = bridge.id;
+      outcome = 'success';
+      GazerLog.info('waddles.bridgeCreate', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'platform': platform.wireName,
+        'bridgeId': bridge.id,
+        'outcome': outcome,
+      });
+      return bridge;
+    } on WaddlesAuthException catch (authError) {
+      outcome = authError.kind.name;
+      GazerLog.warn('waddles.bridgeCreate', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'platform': platform.wireName,
+        'outcome': outcome,
+      });
+      rethrow;
+    } on WaddlesApiException catch (apiError) {
+      outcome = apiError.kind.name;
+      GazerLog.warn('waddles.bridgeCreate', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'platform': platform.wireName,
+        'outcome': outcome,
+        if (apiError.statusCode != null) 'statusCode': apiError.statusCode,
+      });
+      rethrow;
+    } catch (error) {
+      final WaddlesApiException classified = _classifyTransportError(
+        'Create streaming bridge',
+        error,
+      );
+      outcome = classified.kind.name;
+      GazerLog.error('waddles.bridgeCreate', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'platform': platform.wireName,
+        'outcome': outcome,
+        'errorType': error.runtimeType.toString(),
+      });
+      throw classified;
+    } finally {
+      stopwatch.stop();
+      span.setAttribute('platform', platform.wireName);
+      if (createdBridgeId != null) {
+        span.setAttribute('bridgeId', createdBridgeId);
+      }
+      span.setAttribute('outcome', outcome);
+      span.end();
+      GazerTelemetry.counter('gazer.waddles.bridge_create', <String, Object?>{
+        'platform': platform.wireName,
+        'outcome': outcome,
+      });
+      GazerTelemetry.histogram(
+        'gazer.waddles.bridge_create_latency_ms',
+        stopwatch.elapsedMilliseconds.toDouble(),
+      );
+    }
+  }
+
+  /// Removes an outbound streaming bridge [bridgeId] from [communityId] via
+  /// `DELETE /api/v1/admin/{communityId}/streams/destinations/{bridgeId}`.
+  Future<void> deleteStreamingBridge({
+    required WaddlesSession session,
+    required String communityId,
+    required String bridgeId,
+  }) async {
+    final Uri baseUri = normalizeServerUrl(session.serverUrl);
+    final Stopwatch stopwatch = Stopwatch()..start();
+    final Span span = GazerTelemetry.startSpan('gazer.waddles.bridge_delete');
+    String outcome = 'error';
+    String safeCommunityId = '';
+    String safeBridgeId = '';
+
+    try {
+      safeCommunityId = _validatePathId(communityId, 'community ID');
+      safeBridgeId = _validatePathId(bridgeId, 'bridge ID');
+
+      final http.Response response = await _client
+          .delete(
+            _endpoint(
+              baseUri,
+              '/api/v1/admin/$safeCommunityId/streams/destinations/$safeBridgeId',
+            ),
+            headers: _authHeaders(session.token),
+          )
+          .timeout(_timeout);
+
+      if (response.statusCode == 401) {
+        throw const WaddlesAuthException(
+          WaddlesAuthErrorKind.sessionExpired,
+          'Waddles session expired',
+        );
+      }
+      if (response.statusCode != 200 && response.statusCode != 204) {
+        throw WaddlesApiException(
+          'Delete streaming bridge failed',
+          kind: WaddlesApiErrorKind.fromStatusCode(response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+
+      outcome = 'success';
+      GazerLog.info('waddles.bridgeDelete', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+      });
+    } on WaddlesAuthException catch (authError) {
+      outcome = authError.kind.name;
+      GazerLog.warn('waddles.bridgeDelete', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+      });
+      rethrow;
+    } on WaddlesApiException catch (apiError) {
+      outcome = apiError.kind.name;
+      GazerLog.warn('waddles.bridgeDelete', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+        if (apiError.statusCode != null) 'statusCode': apiError.statusCode,
+      });
+      rethrow;
+    } catch (error) {
+      final WaddlesApiException classified = _classifyTransportError(
+        'Delete streaming bridge',
+        error,
+      );
+      outcome = classified.kind.name;
+      GazerLog.error('waddles.bridgeDelete', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+        'errorType': error.runtimeType.toString(),
+      });
+      throw classified;
+    } finally {
+      stopwatch.stop();
+      span.setAttribute('outcome', outcome);
+      span.end();
+      GazerTelemetry.counter('gazer.waddles.bridge_delete', <String, Object?>{
+        'outcome': outcome,
+      });
+      GazerTelemetry.histogram(
+        'gazer.waddles.bridge_delete_latency_ms',
+        stopwatch.elapsedMilliseconds.toDouble(),
+      );
+    }
+  }
+
+  /// Updates or triggers force-cut state for [bridgeId] in [communityId] via
+  /// `PUT /api/v1/admin/{communityId}/streams/destinations/{bridgeId}/force-cut`.
+  Future<StreamingBridge> setStreamingBridgeForceCut({
+    required WaddlesSession session,
+    required String communityId,
+    required String bridgeId,
+    bool? forceCut,
+  }) async {
+    final Uri baseUri = normalizeServerUrl(session.serverUrl);
+    final Stopwatch stopwatch = Stopwatch()..start();
+    final Span span = GazerTelemetry.startSpan(
+      'gazer.waddles.bridge_force_cut',
+    );
+    String outcome = 'error';
+    String safeCommunityId = '';
+    String safeBridgeId = '';
+
+    try {
+      safeCommunityId = _validatePathId(communityId, 'community ID');
+      safeBridgeId = _validatePathId(bridgeId, 'bridge ID');
+
+      final http.Response response = await _client
+          .put(
+            _endpoint(
+              baseUri,
+              '/api/v1/admin/$safeCommunityId/streams/destinations/$safeBridgeId/force-cut',
+            ),
+            headers: _authHeaders(session.token),
+            body: jsonEncode(<String, Object?>{'force_cut': ?forceCut}),
+          )
+          .timeout(_timeout);
+
+      final StreamingBridge bridge = _decodeBridgeMutationResponse(
+        response,
+        failureMessage: 'Update streaming bridge force-cut failed',
+        fallbackForceCut: forceCut ?? false,
+      );
+      outcome = 'success';
+      GazerLog.info('waddles.bridgeForceCut', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'platform': bridge.platform.wireName,
+        'outcome': outcome,
+      });
+      return bridge;
+    } on WaddlesAuthException catch (authError) {
+      outcome = authError.kind.name;
+      GazerLog.warn('waddles.bridgeForceCut', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+      });
+      rethrow;
+    } on WaddlesApiException catch (apiError) {
+      outcome = apiError.kind.name;
+      GazerLog.warn('waddles.bridgeForceCut', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+        if (apiError.statusCode != null) 'statusCode': apiError.statusCode,
+      });
+      rethrow;
+    } catch (error) {
+      final WaddlesApiException classified = _classifyTransportError(
+        'Update streaming bridge force-cut',
+        error,
+      );
+      outcome = classified.kind.name;
+      GazerLog.error('waddles.bridgeForceCut', <String, Object?>{
+        'host': baseUri.host,
+        'communityId': safeCommunityId,
+        'bridgeId': safeBridgeId,
+        'outcome': outcome,
+        'errorType': error.runtimeType.toString(),
+      });
+      throw classified;
+    } finally {
+      stopwatch.stop();
+      span.setAttribute('outcome', outcome);
+      span.end();
+      GazerTelemetry.counter(
+        'gazer.waddles.bridge_force_cut',
+        <String, Object?>{'outcome': outcome},
+      );
+      GazerTelemetry.histogram(
+        'gazer.waddles.bridge_force_cut_latency_ms',
+        stopwatch.elapsedMilliseconds.toDouble(),
+      );
     }
   }
 
@@ -737,6 +1052,11 @@ class WaddlesClient {
       final bool canManageKey = rawManage is bool
           ? rawManage
           : protocol.supportedForPublish;
+      final Object? rawBridges =
+          ep['forwarding_bridges'] ?? ep['forwardingBridges'];
+      final List<StreamingBridge> forwardingBridges = rawBridges is List
+          ? _parseStreamingBridgeList(rawBridges)
+          : const <StreamingBridge>[];
       final Object? rawPlatforms =
           ep['forwarding_platforms'] ?? ep['forwardingPlatforms'];
       final List<String> forwardingPlatforms = rawPlatforms is List
@@ -745,7 +1065,7 @@ class WaddlesClient {
                 .where((String p) => p.isNotEmpty)
                 .toSet()
                 .toList()
-          : const <String>[];
+          : _platformsFromBridges(forwardingBridges);
       if (forwardingPlatforms.length > 1) {
         forwardingPlatforms.sort();
       }
@@ -766,6 +1086,7 @@ class WaddlesClient {
           enabled: enabled,
           canManageKey: canManageKey,
           forwardingPlatforms: forwardingPlatforms,
+          forwardingBridges: forwardingBridges,
         ),
       );
     }
@@ -816,14 +1137,32 @@ class WaddlesClient {
     final Map<String, dynamic>? body = _decodeObject(streamsResp.body);
     final Object? rawConfig = body?['config'];
     if (rawConfig is! Map) {
-      return const <WaddlesDestination>[];
+      return <WaddlesDestination>[
+        WaddlesDestination(
+          id: 'ingest:$communityId',
+          communityId: communityId,
+          communityName: communityName,
+          label: '$communityName Broadcast',
+          protocol: StreamingProtocol.rtmp,
+          url: '',
+          kind: WaddlesEndpointKind.broadcastIngest,
+          streamKeySet: false,
+          enabled: false,
+          canManageKey: true,
+          configExists: false,
+        ),
+      ];
     }
     final Map<String, dynamic> config = Map<String, dynamic>.from(rawConfig);
 
-    final List<String> forwardingPlatforms = await _fetchForwardingPlatforms(
-      baseUri: baseUri,
-      authHeaders: authHeaders,
-      communityId: communityId,
+    final List<StreamingBridge> forwardingBridges =
+        await _fetchForwardingBridges(
+          baseUri: baseUri,
+          authHeaders: authHeaders,
+          communityId: communityId,
+        );
+    final List<String> forwardingPlatforms = _platformsFromBridges(
+      forwardingBridges,
     );
 
     final bool enabled = config['enabled'] != false;
@@ -871,6 +1210,7 @@ class WaddlesClient {
             enabled: enabled,
             canManageKey: protocol.supportedForPublish,
             forwardingPlatforms: forwardingPlatforms,
+            forwardingBridges: forwardingBridges,
           ),
         );
       }
@@ -897,6 +1237,7 @@ class WaddlesClient {
             enabled: enabled,
             canManageKey: true,
             forwardingPlatforms: forwardingPlatforms,
+            forwardingBridges: forwardingBridges,
           ),
         );
       }
@@ -905,7 +1246,7 @@ class WaddlesClient {
     return out;
   }
 
-  Future<List<String>> _fetchForwardingPlatforms({
+  Future<List<StreamingBridge>> _fetchForwardingBridges({
     required Uri baseUri,
     required Map<String, String> authHeaders,
     required String communityId,
@@ -920,26 +1261,13 @@ class WaddlesClient {
             headers: authHeaders,
           )
           .timeout(_timeout);
-      if (resp.statusCode != 200) return const <String>[];
+      if (resp.statusCode != 200) return const <StreamingBridge>[];
       final Map<String, dynamic>? body = _decodeObject(resp.body);
       final Object? rawList = body?['destinations'];
-      if (rawList is! List) return const <String>[];
-      final Set<String> platforms = <String>{};
-      for (final dynamic item in rawList) {
-        if (item is! Map) continue;
-        final Map<String, dynamic> dest = Map<String, dynamic>.from(item);
-        if (dest['enabled'] == false) continue;
-        final String platform = (dest['platform'] as String? ?? '')
-            .trim()
-            .toLowerCase();
-        if (platform.isNotEmpty) {
-          platforms.add(platform);
-        }
-      }
-      final List<String> sorted = platforms.toList()..sort();
-      return sorted;
+      if (rawList is! List) return const <StreamingBridge>[];
+      return _parseStreamingBridgeList(rawList);
     } catch (_) {
-      return const <String>[];
+      return const <StreamingBridge>[];
     }
   }
 
@@ -1026,6 +1354,179 @@ class WaddlesClient {
       );
     }
     return out;
+  }
+
+  static StreamingBridge _decodeBridgeMutationResponse(
+    http.Response response, {
+    required String failureMessage,
+    BridgePlatform? fallbackPlatform,
+    String? fallbackRtmpUrl,
+    BridgeResolution fallbackMaxResolution = BridgeResolution.p1080,
+    bool fallbackForceCut = false,
+  }) {
+    if (response.statusCode == 401) {
+      throw const WaddlesAuthException(
+        WaddlesAuthErrorKind.sessionExpired,
+        'Waddles session expired',
+      );
+    }
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      throw WaddlesApiException(
+        failureMessage,
+        kind: WaddlesApiErrorKind.fromStatusCode(response.statusCode),
+        statusCode: response.statusCode,
+      );
+    }
+    final Map<String, dynamic>? body = _decodeObject(response.body);
+    final Object? rawDest = body?['destination'];
+    if (rawDest is! Map) {
+      throw WaddlesApiException(
+        'Malformed streaming bridge response',
+        kind: WaddlesApiErrorKind.unexpectedResponse,
+        statusCode: response.statusCode,
+      );
+    }
+    final StreamingBridge? parsed = _parseStreamingBridge(
+      Map<String, dynamic>.from(rawDest),
+      fallbackPlatform: fallbackPlatform,
+      fallbackRtmpUrl: fallbackRtmpUrl,
+      fallbackMaxResolution: fallbackMaxResolution,
+      fallbackForceCut: fallbackForceCut,
+    );
+    if (parsed == null) {
+      throw WaddlesApiException(
+        'Malformed streaming bridge payload',
+        kind: WaddlesApiErrorKind.unexpectedResponse,
+        statusCode: response.statusCode,
+      );
+    }
+    return parsed;
+  }
+
+  static List<StreamingBridge> _parseStreamingBridgeList(
+    List<dynamic> rawList,
+  ) {
+    final List<StreamingBridge> out = <StreamingBridge>[];
+    for (final dynamic item in rawList) {
+      if (item is! Map) continue;
+      final StreamingBridge? parsed = _parseStreamingBridge(
+        Map<String, dynamic>.from(item),
+      );
+      if (parsed != null) {
+        out.add(parsed);
+      }
+    }
+    return out;
+  }
+
+  static StreamingBridge? _parseStreamingBridge(
+    Map<String, dynamic> raw, {
+    BridgePlatform? fallbackPlatform,
+    String? fallbackRtmpUrl,
+    BridgeResolution fallbackMaxResolution = BridgeResolution.p1080,
+    bool fallbackForceCut = false,
+  }) {
+    final String id =
+        (raw['id'] ?? raw['bridge_id'] ?? raw['bridgeId'])?.toString().trim() ??
+        '';
+    if (id.isEmpty) return null;
+
+    final BridgePlatform platform =
+        BridgePlatform.fromWireName(raw['platform']?.toString()) ??
+        fallbackPlatform ??
+        BridgePlatform.custom;
+    final String rawUrl =
+        ((raw['rtmp_url'] ?? raw['rtmpUrl'] ?? raw['url']) as String? ??
+                fallbackRtmpUrl ??
+                '')
+            .trim();
+    final String redactedUrl = rawUrl.isEmpty
+        ? ''
+        : StreamingBridge.redactRtmpUrl(rawUrl);
+    final BridgeResolution maxResolution =
+        BridgeResolution.fromWireName(
+          (raw['max_resolution'] ?? raw['maxResolution'])?.toString(),
+        ) ??
+        fallbackMaxResolution;
+    final String videoCodec = _nonEmptyOr(
+      (raw['video_codec'] ?? raw['videoCodec']) as String?,
+      'h264',
+    );
+    final bool enabled = raw['enabled'] != false;
+    final Object? rawForceCut = raw['force_cut'] ?? raw['forceCut'];
+    final bool forceCut = rawForceCut is bool ? rawForceCut : fallbackForceCut;
+
+    return StreamingBridge(
+      id: id,
+      platform: platform,
+      rtmpUrl: redactedUrl,
+      maxResolution: maxResolution,
+      videoCodec: videoCodec,
+      enabled: enabled,
+      forceCut: forceCut,
+    );
+  }
+
+  static List<String> _platformsFromBridges(List<StreamingBridge> bridges) {
+    final Set<String> platforms = <String>{};
+    for (final StreamingBridge bridge in bridges) {
+      if (bridge.enabled) {
+        platforms.add(bridge.platform.wireName);
+      }
+    }
+    final List<String> sorted = platforms.toList()..sort();
+    return sorted;
+  }
+
+  static String _validateRtmpBridgeUrl(String raw) {
+    final String trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.length > 1024 ||
+        RegExp(r'\s').hasMatch(trimmed)) {
+      throw const WaddlesApiException(
+        'Invalid RTMP URL for streaming bridge',
+        kind: WaddlesApiErrorKind.unexpectedResponse,
+      );
+    }
+    final Uri? parsed = Uri.tryParse(trimmed);
+    if (parsed == null ||
+        parsed.host.isEmpty ||
+        parsed.hasFragment ||
+        (parsed.hasPort && (parsed.port < 1 || parsed.port > 65535))) {
+      throw const WaddlesApiException(
+        'Invalid RTMP URL for streaming bridge',
+        kind: WaddlesApiErrorKind.unexpectedResponse,
+      );
+    }
+    final String scheme = parsed.scheme.toLowerCase();
+    final String host = parsed.host.toLowerCase();
+    if ((scheme != 'rtmp' && scheme != 'rtmps') ||
+        host.startsWith('.') ||
+        host.endsWith('.') ||
+        host.contains('..')) {
+      throw const WaddlesApiException(
+        'Streaming bridge URL must use rtmp:// or rtmps://',
+        kind: WaddlesApiErrorKind.unexpectedResponse,
+      );
+    }
+    return trimmed;
+  }
+
+  static String _validatePathId(String raw, String label) {
+    final String trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.contains('/') ||
+        trimmed.contains(r'\') ||
+        trimmed.contains('?') ||
+        trimmed.contains('#') ||
+        trimmed.contains('..') ||
+        RegExp(r'\s').hasMatch(trimmed)) {
+      throw WaddlesApiException(
+        'Invalid $label',
+        kind: WaddlesApiErrorKind.unexpectedResponse,
+      );
+    }
+    return trimmed;
   }
 
   static WaddlesApiException _classifyTransportError(

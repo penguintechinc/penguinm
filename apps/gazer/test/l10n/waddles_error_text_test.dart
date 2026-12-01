@@ -108,6 +108,18 @@ void main() {
       waddlesApiErrorText(
         l10n,
         const WaddlesApiException(
+          'paid feature',
+          kind: WaddlesApiErrorKind.featureNotEnabled,
+          statusCode: 402,
+        ),
+        fallback: fallback,
+      ),
+      'Streaming bridges require a paid Waddles community plan (HTTP 402).',
+    );
+    expect(
+      waddlesApiErrorText(
+        l10n,
+        const WaddlesApiException(
           '<html>html 200</html>',
           kind: WaddlesApiErrorKind.unexpectedResponse,
           statusCode: 200,

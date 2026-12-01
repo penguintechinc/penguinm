@@ -163,9 +163,16 @@ on the Home screen and at the top of **Settings → Stream Target**:
   Supported `RTMP` endpoints offer one-tap selection; `RTMPS` ("TLS check
   pending" per R40), `WHIP`/`SRT` ("Not yet supported"), and `WHEP`
   ("Playback only") remain clearly labelled and disabled.
-- **Key management:** admins/owners can optionally mint a missing stream key
-  (**Create Key**) or rotate an existing one (**Rotate Key**, gated behind an
-  explicit destructive confirmation dialog) without ever leaving Gazer.
+- **Gateway & key management:** admins/owners can provision a missing
+  community streaming gateway (**+ Create Gateway**), mint a missing stream
+  key (**Create Key**), or rotate an existing key (**Rotate Key**, gated
+  behind an explicit destructive confirmation dialog) without leaving Gazer.
+- **Streaming bridges:** community owners/admins on licensed Waddles
+  communities can view, create (**Add Bridge** — Twitch, YouTube, Facebook,
+  Kick, or Custom RTMP/RTMPS with `720p`–`4K` max resolution and `force_cut`),
+  toggle `force_cut`, and remove outbound forwarding bridges (`DELETE` gated
+  behind confirmation). Outbound stream keys are never logged or stored
+  locally, and bridge URLs are redacted to `scheme://host[:port]`.
 - **Security & PII hygiene:** Waddles auth tokens and server URLs are stored
   only in `FlutterSecureStorage` (never `SharedPreferences`), password inputs
   are masked by default with a reveal toggle, and email/password/JWT/stream

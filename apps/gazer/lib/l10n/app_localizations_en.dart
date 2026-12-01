@@ -617,6 +617,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String waddlesErrorFeatureNotEnabled(int code) {
+    return 'Streaming bridges require a paid Waddles community plan (HTTP $code).';
+  }
+
+  @override
   String waddlesErrorUnexpectedStatus(int code) {
     return 'Unexpected response from Waddles (HTTP $code). Please try again.';
   }
@@ -751,6 +756,122 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get waddlesKeyActionErrorMessage =>
       'Could not update the stream key. Please try again.';
+
+  @override
+  String get waddlesGatewayNotConfiguredLabel =>
+      'No streaming gateway configured for this community yet.';
+
+  @override
+  String get waddlesCreateGatewayButtonLabel => 'Create Gateway';
+
+  @override
+  String get waddlesGatewayCreatedMessage =>
+      'Streaming gateway created and applied.';
+
+  @override
+  String get waddlesBridgesSectionLabel => 'Streaming bridges';
+
+  @override
+  String get waddlesAddBridgeButtonLabel => 'Add Bridge';
+
+  @override
+  String get waddlesAddBridgeDialogTitle => 'Create streaming bridge';
+
+  @override
+  String get waddlesAddBridgeDialogSubtitle =>
+      'Forward this Waddles community broadcast to an external RTMP or RTMPS destination.';
+
+  @override
+  String get waddlesBridgePlatformLabel => 'Platform';
+
+  @override
+  String get waddlesBridgeUrlLabel => 'RTMP / RTMPS URL';
+
+  @override
+  String get waddlesBridgeUrlHint => 'rtmp://live.twitch.tv/app';
+
+  @override
+  String get waddlesBridgeStreamKeyLabel => 'Destination Stream Key';
+
+  @override
+  String get waddlesBridgeStreamKeyHint => 'Enter destination stream key';
+
+  @override
+  String get waddlesBridgeMaxResolutionLabel => 'Max resolution';
+
+  @override
+  String get waddlesBridgeForceCutLabel => 'Force cut';
+
+  @override
+  String get waddlesBridgeForceCutSubtitle =>
+      'Cut over from an existing feed immediately';
+
+  @override
+  String get waddlesBridgeCreateSubmitLabel => 'Create Bridge';
+
+  @override
+  String get waddlesBridgeCreatingLabel => 'Creating…';
+
+  @override
+  String get waddlesBridgeInvalidUrlError =>
+      'Enter a valid rtmp:// or rtmps:// URL.';
+
+  @override
+  String get waddlesBridgeMissingStreamKeyError =>
+      'Enter the destination stream key.';
+
+  @override
+  String get waddlesBridgeConflictError =>
+      'A streaming bridge with those settings already exists.';
+
+  @override
+  String waddlesBridgeCreatedMessage(String platform) {
+    return 'Streaming bridge created ($platform).';
+  }
+
+  @override
+  String get waddlesBridgeCreateErrorMessage =>
+      'Could not create streaming bridge. Please try again.';
+
+  @override
+  String waddlesBridgeForceCutUpdatedMessage(String platform) {
+    return 'Force cut updated ($platform).';
+  }
+
+  @override
+  String get waddlesBridgeForceCutErrorMessage =>
+      'Could not update force cut. Please try again.';
+
+  @override
+  String get waddlesBridgeDeleteTooltip => 'Remove streaming bridge';
+
+  @override
+  String get waddlesBridgeDeleteConfirmTitle => 'Remove streaming bridge?';
+
+  @override
+  String waddlesBridgeDeleteConfirmMessage(
+    String platform,
+    String url,
+    String community,
+  ) {
+    return 'Remove the $platform streaming bridge ($url) from $community?';
+  }
+
+  @override
+  String get waddlesBridgeDeleteConfirmAction => 'Remove bridge';
+
+  @override
+  String get waddlesBridgeDeletedMessage => 'Streaming bridge removed.';
+
+  @override
+  String get waddlesBridgeDeleteErrorMessage =>
+      'Could not remove streaming bridge. Please try again.';
+
+  @override
+  String get waddlesBridgeDisabledBadge => 'Disabled';
+
+  @override
+  String get waddlesBridgeForceCutChipLabel => 'Force cut';
 
   @override
   String waddlesDestinationAppliedMessage(String label) {

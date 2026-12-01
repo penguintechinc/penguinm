@@ -1142,6 +1142,12 @@ abstract class AppLocalizations {
   /// **'Waddles server is temporarily unavailable (HTTP {code}). Try again later.'**
   String waddlesErrorServerUnavailable(int code);
 
+  /// No description provided for @waddlesErrorFeatureNotEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming bridges require a paid Waddles community plan (HTTP {code}).'**
+  String waddlesErrorFeatureNotEnabled(int code);
+
   /// No description provided for @waddlesErrorUnexpectedStatus.
   ///
   /// In en, this message translates to:
@@ -1369,6 +1375,202 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not update the stream key. Please try again.'**
   String get waddlesKeyActionErrorMessage;
+
+  /// No description provided for @waddlesGatewayNotConfiguredLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'No streaming gateway configured for this community yet.'**
+  String get waddlesGatewayNotConfiguredLabel;
+
+  /// No description provided for @waddlesCreateGatewayButtonLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Gateway'**
+  String get waddlesCreateGatewayButtonLabel;
+
+  /// No description provided for @waddlesGatewayCreatedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming gateway created and applied.'**
+  String get waddlesGatewayCreatedMessage;
+
+  /// No description provided for @waddlesBridgesSectionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming bridges'**
+  String get waddlesBridgesSectionLabel;
+
+  /// No description provided for @waddlesAddBridgeButtonLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Bridge'**
+  String get waddlesAddBridgeButtonLabel;
+
+  /// No description provided for @waddlesAddBridgeDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Create streaming bridge'**
+  String get waddlesAddBridgeDialogTitle;
+
+  /// No description provided for @waddlesAddBridgeDialogSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward this Waddles community broadcast to an external RTMP or RTMPS destination.'**
+  String get waddlesAddBridgeDialogSubtitle;
+
+  /// No description provided for @waddlesBridgePlatformLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Platform'**
+  String get waddlesBridgePlatformLabel;
+
+  /// No description provided for @waddlesBridgeUrlLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'RTMP / RTMPS URL'**
+  String get waddlesBridgeUrlLabel;
+
+  /// No description provided for @waddlesBridgeUrlHint.
+  ///
+  /// In en, this message translates to:
+  /// **'rtmp://live.twitch.tv/app'**
+  String get waddlesBridgeUrlHint;
+
+  /// No description provided for @waddlesBridgeStreamKeyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Destination Stream Key'**
+  String get waddlesBridgeStreamKeyLabel;
+
+  /// No description provided for @waddlesBridgeStreamKeyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter destination stream key'**
+  String get waddlesBridgeStreamKeyHint;
+
+  /// No description provided for @waddlesBridgeMaxResolutionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Max resolution'**
+  String get waddlesBridgeMaxResolutionLabel;
+
+  /// No description provided for @waddlesBridgeForceCutLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Force cut'**
+  String get waddlesBridgeForceCutLabel;
+
+  /// No description provided for @waddlesBridgeForceCutSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cut over from an existing feed immediately'**
+  String get waddlesBridgeForceCutSubtitle;
+
+  /// No description provided for @waddlesBridgeCreateSubmitLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Bridge'**
+  String get waddlesBridgeCreateSubmitLabel;
+
+  /// No description provided for @waddlesBridgeCreatingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Creating…'**
+  String get waddlesBridgeCreatingLabel;
+
+  /// No description provided for @waddlesBridgeInvalidUrlError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid rtmp:// or rtmps:// URL.'**
+  String get waddlesBridgeInvalidUrlError;
+
+  /// No description provided for @waddlesBridgeMissingStreamKeyError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the destination stream key.'**
+  String get waddlesBridgeMissingStreamKeyError;
+
+  /// No description provided for @waddlesBridgeConflictError.
+  ///
+  /// In en, this message translates to:
+  /// **'A streaming bridge with those settings already exists.'**
+  String get waddlesBridgeConflictError;
+
+  /// No description provided for @waddlesBridgeCreatedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming bridge created ({platform}).'**
+  String waddlesBridgeCreatedMessage(String platform);
+
+  /// No description provided for @waddlesBridgeCreateErrorMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not create streaming bridge. Please try again.'**
+  String get waddlesBridgeCreateErrorMessage;
+
+  /// No description provided for @waddlesBridgeForceCutUpdatedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Force cut updated ({platform}).'**
+  String waddlesBridgeForceCutUpdatedMessage(String platform);
+
+  /// No description provided for @waddlesBridgeForceCutErrorMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update force cut. Please try again.'**
+  String get waddlesBridgeForceCutErrorMessage;
+
+  /// No description provided for @waddlesBridgeDeleteTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove streaming bridge'**
+  String get waddlesBridgeDeleteTooltip;
+
+  /// No description provided for @waddlesBridgeDeleteConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove streaming bridge?'**
+  String get waddlesBridgeDeleteConfirmTitle;
+
+  /// No description provided for @waddlesBridgeDeleteConfirmMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove the {platform} streaming bridge ({url}) from {community}?'**
+  String waddlesBridgeDeleteConfirmMessage(
+    String platform,
+    String url,
+    String community,
+  );
+
+  /// No description provided for @waddlesBridgeDeleteConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove bridge'**
+  String get waddlesBridgeDeleteConfirmAction;
+
+  /// No description provided for @waddlesBridgeDeletedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming bridge removed.'**
+  String get waddlesBridgeDeletedMessage;
+
+  /// No description provided for @waddlesBridgeDeleteErrorMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove streaming bridge. Please try again.'**
+  String get waddlesBridgeDeleteErrorMessage;
+
+  /// No description provided for @waddlesBridgeDisabledBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled'**
+  String get waddlesBridgeDisabledBadge;
+
+  /// No description provided for @waddlesBridgeForceCutChipLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Force cut'**
+  String get waddlesBridgeForceCutChipLabel;
 
   /// No description provided for @waddlesDestinationAppliedMessage.
   ///

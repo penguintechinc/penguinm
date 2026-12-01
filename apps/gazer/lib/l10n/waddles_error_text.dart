@@ -29,6 +29,9 @@ String waddlesApiErrorText(
     WaddlesApiErrorKind.serverUnavailable => l10n.waddlesErrorServerUnavailable(
       code ?? 503,
     ),
+    WaddlesApiErrorKind.featureNotEnabled => l10n.waddlesErrorFeatureNotEnabled(
+      code ?? 402,
+    ),
     WaddlesApiErrorKind.unexpectedResponse =>
       code != null ? l10n.waddlesErrorUnexpectedStatus(code) : fallback,
   };
