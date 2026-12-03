@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/offline.dart';
 
 import '../domain/note.dart';
 import 'offline_demo_providers.dart';

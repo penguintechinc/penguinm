@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_auth/penguin_auth.dart';
+import 'package:penguin_core/auth.dart';
 
 import '../domain/springboard_item.dart';
 import 'springboard_tile.dart';

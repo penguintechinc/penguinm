@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_libs/flutter_libs.dart'
-    show LoginPageBuilder, LoginResponse;
+import 'package:penguin_core/widgets.dart' show LoginPageBuilder, LoginResponse;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_ui/penguin_ui.dart' show AppBrand;
+import 'package:penguin_core/ui.dart' show AppBrand;
 
 /// In-memory [SessionStore] stand-in — the real default touches
 /// `flutter_secure_storage`, which has no working platform implementation

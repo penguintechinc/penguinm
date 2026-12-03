@@ -29,9 +29,9 @@ flutter {
     source = "../.."
 }
 
-// freerasp (Talsec RASP SDK, pinned exact at packages/penguin_rasp/pubspec.yaml) is a
+// freerasp (Talsec RASP SDK, pinned exact at packages/penguin_core/pubspec.yaml) is a
 // transitive native-Android Flutter plugin dependency of every app via
-// shells/penguin_app_shell -> packages/penguin_rasp -> freerasp — already visible in
+// shells/penguin_app_shell -> packages/penguin_core -> freerasp — already visible in
 // this module's generated GeneratedPluginRegistrant.java regardless of whether this
 // app's AppManifest.raspPolicy is enabled (plugin registration is pubspec-graph-based,
 // not runtime-flag-based). Verified against the published freerasp 8.2.2 package

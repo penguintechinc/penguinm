@@ -14,7 +14,7 @@
 
 - Base: `release/v0.1.X`; branch `refactor/penguin-core-consolidation` in worktree `.worktrees/penguin-core-consolidation`.
 - Area map (old package → area / public library):
-  `penguin_core`→`contracts` · `flutter_libs`→`widgets` · `penguin_api`→`api` · `penguin_auth`→`auth` · `penguin_flags`→`flags` · `penguin_offline`→`offline` · `penguin_rasp`→`rasp` · `penguin_telemetry`→`telemetry` · `penguin_ui`→`ui` · `penguin_update`→`update`.
+  `penguin_core`→`contracts` · `flutter_libs`→`widgets` · `penguin_api`→`api` · `penguin_auth`→`auth` · `penguin_flags`→`flags` · `penguin_offline`→`offline` · `penguin_rasp`→`rasp` · `penguin_telemetry`→`telemetry` · `penguin_ui`→`ui` · `penguin_update`→`update` · plus a new `state` area (old `penguin_core` Riverpod/shared_preferences wiring: `AppConfigController`, `KeyValueStore`, providers — approved 2026-12-03); barrel hides `Unknown` from `update`.
 - Remaining packages: `packages/penguin_core`, `packages/penguin_lints`, `packages/penguin_testing`. No shim packages.
 - Every third-party dep keeps its exact existing pin (all already agree: riverpod 3.4.3, http 1.6.0, shared_preferences 2.5.5, mocktail 1.0.5, …). A disagreeing pin → STOP and report.
 - `contracts` imports no third-party package except `package:flutter`/`package:meta`; anything in old `penguin_core` using riverpod or shared_preferences moves to the area that owns it.

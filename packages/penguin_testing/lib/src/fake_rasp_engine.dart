@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 /// Scripted [RaspEngine] fake: [emit] pushes threats to [threats] on demand,
 /// [start]/[stop] record calls so tests can assert lifecycle without a real

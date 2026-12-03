@@ -1,4 +1,4 @@
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 /// A sibling app a manifest can hand off to (PenguinCloud → product apps,

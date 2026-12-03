@@ -1,5 +1,5 @@
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/contracts.dart';
 
 import '../domain/user.dart';
 

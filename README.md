@@ -63,7 +63,7 @@ See `apps/README.md` for full descriptions and native module requirements.
 ## Key Decisions
 
 - **Monorepo with Dart pub workspace** (one `pubspec.lock`) + Melos 7 for cross-package scripts
-- **`flutter_libs` imported** from `penguin-libs` (timestamp `120fb97`), now server-side only
+- **`flutter_libs` imported** from `penguin-libs` (timestamp `120fb97`), now the `widgets` area of `penguin_core`
 - **Android first-class, iOS second-class**: CI builds Android only; iOS dirs generated but not signed/published until iOS is sequenced
 - **Gazer v2 reserved**: `waddlebot/mobile/gazer` (M1 complete, own Flutter 3.47.2 toolchain) moves here with handoff document; `apps/gazer` is free until then
 - **Security-sensitive apps** (SkausWatch Vault, Tobogganing Connect, Tobogganing Squawk) use native modules for credentials, VPN, biometrics, key storage

@@ -1,5 +1,7 @@
 name: penguin_core
-description: Cross-cutting config, Result/Failure, logging, and provider interfaces shared by every penguinm package.
+description: The penguinm core package — contracts, API client, auth, feature flags, offline sync, RASP, telemetry, UI/widgets and update checks.
+version: 0.1.0
+repository: https://github.com/penguintechinc/penguinm
 publish_to: none
 resolution: workspace
 
@@ -8,8 +10,26 @@ environment:
   flutter: '>=3.44.8'
 
 dependencies:
+  flutter:
+    sdk: flutter
+  connectivity_plus: 7.3.1
+  crypto: 3.0.7
+  device_info_plus: 13.2.0
+  file_picker: 12.3.0
+  flutter_appauth: 12.1.0
   flutter_riverpod: 3.4.3
+  flutter_secure_storage: 11.1.1
+  freerasp: 8.2.2
+  go_router: 17.5.0
+  http: 1.6.0
+  intl: 0.20.2
+  path: 1.9.1
+  path_provider: 2.1.6
+  pub_semver: 2.2.1
   shared_preferences: 2.5.5
+  sqlite3: 3.5.2
+  url_launcher: 6.3.2
+  uuid: 4.6.0
 
 dev_dependencies:
   flutter_test:
@@ -17,3 +37,5 @@ dev_dependencies:
   mocktail: 1.0.5
   penguin_lints:
     path: ../penguin_lints
+  penguin_testing:
+    path: ../penguin_testing

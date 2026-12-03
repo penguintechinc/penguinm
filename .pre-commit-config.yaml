@@ -63,8 +63,11 @@ repos:
         name: flutter analyze --fatal-infos (toolchain image; packages affected by staged .dart files)
         entry: tooling/scripts/flutter-analyze.sh
         language: system
+        # one container run: parallel batches race on the shared bind-mounted .dart_tool
+        require_serial: true
         files: \.dart$
-        exclude: ^\.dart_tool/
+        # brick templates hold mustache placeholders, not analyzable pubspecs (covered by the new-app probe)
+        exclude: ^\.dart_tool/|^templates/[^/]+/__brick__/
 
       - id: zizmor
         name: zizmor .github/workflows

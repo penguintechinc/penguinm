@@ -11,7 +11,7 @@ workspace's single pub resolution:
 ```yaml
 dependencies:
   flutter_libs:
-    path: ../../packages/flutter_libs
+    path: ../../packages/penguin_core
 ```
 
 ## Components
@@ -27,7 +27,7 @@ dependencies:
 ## Quick Start
 
 ```dart
-import 'package:flutter_libs/flutter_libs.dart';
+import 'package:penguin_core/widgets.dart';
 
 // Modal form
 FormModalBuilder.show(

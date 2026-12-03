@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_flags/penguin_flags.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/flags.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 void main() {

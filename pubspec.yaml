@@ -6,17 +6,8 @@ environment:
 workspace:
   - packages/penguin_lints
   - packages/penguin_core
-  - packages/penguin_api
-  - packages/penguin_auth
-  - packages/penguin_telemetry
-  - packages/penguin_flags
-  - packages/penguin_offline
-  - packages/penguin_update
-  - packages/penguin_rasp
-  - packages/penguin_ui
+  - packages/penguin_core/example
   - packages/penguin_testing
-  - packages/flutter_libs
-  - packages/flutter_libs/example
   - shells/penguin_app_shell
   - tooling/otlp_sink
   - apps/penguin_reference

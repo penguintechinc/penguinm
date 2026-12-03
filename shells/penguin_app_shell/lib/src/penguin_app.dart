@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_offline/penguin_offline.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/offline.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'app_manifest.dart';
 import 'chrome.dart';

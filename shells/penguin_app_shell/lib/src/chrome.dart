@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_libs/flutter_libs.dart';
+import 'package:penguin_core/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
-import 'package:penguin_update/penguin_update.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/offline.dart';
+import 'package:penguin_core/update.dart';
 
 import 'app_manifest.dart';
 

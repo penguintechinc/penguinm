@@ -123,14 +123,8 @@ Each app follows the same layout:
 
 ```
 apps/* → shells/penguin_app_shell → every package below
-penguin_core → (nothing; hosts cross-cutting interfaces)
-penguin_telemetry → penguin_core
-penguin_api → penguin_core
-penguin_auth → penguin_core, flutter_libs
-penguin_flags → penguin_core
-penguin_ui → penguin_core, flutter_libs
-penguin_offline, penguin_update → penguin_core, penguin_api
-penguin_testing → every package (dev-dependency only)
+penguin_core → (nothing; areas contracts/state/api/auth/flags/offline/rasp/telemetry/ui/update/widgets)
+penguin_testing → penguin_core (dev-dependency only)
 ```
 
 ## Naming Conventions

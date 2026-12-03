@@ -2,14 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 import 'package:flutter_riverpod/misc.dart' show Override;
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_flags/penguin_flags.dart';
-import 'package:penguin_offline/penguin_offline.dart'
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/flags.dart';
+import 'package:penguin_core/offline.dart'
     show ConnectivityMonitor, connectivityMonitorProvider;
-import 'package:penguin_rasp/penguin_rasp.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/rasp.dart';
+import 'package:penguin_core/telemetry.dart';
 
 import 'app_manifest.dart';
 import 'bootstrap_result.dart';

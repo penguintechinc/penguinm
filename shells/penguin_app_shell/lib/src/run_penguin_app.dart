@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/telemetry.dart';
 
 import 'app_manifest.dart';
 import 'bootstrap.dart';
