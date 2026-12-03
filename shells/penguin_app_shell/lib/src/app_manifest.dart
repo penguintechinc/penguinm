@@ -82,7 +82,7 @@ class AppManifest {
   final String? applicationId;
 
   /// RASP (runtime application self-protection) policy for this app;
-  /// disabled by default (non-breaking) — see `docs/RASP.md`. Only takes
-  /// effect once `${productKey}.rasp` is also enabled via feature flags.
+  /// always-on by default — see `docs/RASP.md`. Runtime opt-out via the
+  /// `${productKey}.disable-rasp` kill-switch flag.
   final RaspPolicy raspPolicy;
 }

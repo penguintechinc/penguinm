@@ -1,9 +1,44 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:freerasp/freerasp.dart' as freerasp;
 import 'package:penguin_core/contracts.dart';
 
 import 'threat_mapping.dart';
+
+/// Thrown when RASP cannot be configured safely — currently an iOS release
+/// build with no bundle IDs, which must refuse to start rather than run
+/// without integrity checks.
+class RaspConfigError implements Exception {
+  /// Creates the error with a human-readable [message].
+  const RaspConfigError(this.message);
+
+  /// What is misconfigured.
+  final String message;
+
+  @override
+  String toString() => 'RaspConfigError: $message';
+}
+
+/// Validates [config] for the given platform/build mode. Throws
+/// [RaspConfigError] on iOS release with empty `bundleIds`; returns true
+/// when iOS debug has empty `bundleIds` (caller should warn and run an
+/// android-only config), false otherwise. [isIos]/[isRelease] are
+/// injected so the logic is testable without the real platform.
+bool validateRaspConfig(
+  RaspConfig config, {
+  required bool isIos,
+  required bool isRelease,
+}) {
+  if (!isIos || config.bundleIds.isNotEmpty) return false;
+  if (isRelease) {
+    throw const RaspConfigError(
+      'iOS release build requires non-empty RaspConfig.bundleIds',
+    );
+  }
+  return true;
+}
 
 /// Builds freerasp's `TalsecConfig` from [config]. `androidConfig` is
 /// populated only when [RaspConfig.packageName] is set (non-empty);
@@ -24,7 +59,16 @@ import 'threat_mapping.dart';
 /// on-device. A blank `teamId` fails freerasp's iOS config check closed —
 /// caught by `RaspGuard.start()`'s fail-soft try/catch, never a crash —
 /// until a follow-up task extends [RaspConfig].
-freerasp.TalsecConfig buildTalsecConfig(RaspConfig config) {
+freerasp.TalsecConfig buildTalsecConfig(
+  RaspConfig config, {
+  bool? isIos,
+  bool? isRelease,
+}) {
+  validateRaspConfig(
+    config,
+    isIos: isIos ?? Platform.isIOS,
+    isRelease: isRelease ?? kReleaseMode,
+  );
   final packageName = config.packageName;
   return freerasp.TalsecConfig(
     watcherMail: '',

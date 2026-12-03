@@ -12,7 +12,7 @@ narrow area library `package:penguin_core/<area>.dart`.
 | `auth.dart` | `AuthController`, sessions, hosted login |
 | `flags.dart` | feature flags + license tier |
 | `offline.dart` | connectivity, offline store, sync queue |
-| `rasp.dart` | RASP guard + freerasp engine |
+| `rasp.dart` | RASP guard + freerasp engine (always-on; `{product}.disable-rasp` kill switch) |
 | `telemetry.dart` | OTel logs/metrics/traces + OTLP exporter |
 | `ui.dart` | theme, adaptive layout, state views |
 | `update.dart` | update checker + prompt |

@@ -27,36 +27,41 @@ log line — category + timestamp only.
 
 ## Per-app policy (`RaspPolicy`)
 
-Carried on `AppManifest.raspPolicy`, defaults to disabled:
+Carried on `AppManifest.raspPolicy`, defaults to always-on:
 
 ```dart
 const RaspPolicy({
-  this.enabled = false,
+  this.enabled = true,
   this.blockThreats = defaultBlockThreats, // hooking, tampering, debugger,
                                             // rootJailbreak, unsupportedOs, emulator
-  this.minAndroidSdk,   // null = no OS-version gate on Android
+  this.minAndroidSdk = 24, // null = no OS-version gate on Android
   this.minIosVersion,   // null = no OS-version gate on iOS
 });
 ```
 
 Threats not in `blockThreats` only alert (metric + log); threats in the set additionally
 terminate the app, but only when enforcement is on (see below). `apps/penguin_reference`
-sets `RaspPolicy(enabled: true, minAndroidSdk: 24)` — the default block set, unchanged;
+uses `const RaspPolicy()` (always-on, minAndroidSdk 24, default block set);
 24 matches the platform's `minSdk` convention
 (`platform/android/gradle/penguin-android.gradle.kts`).
 
-## Runtime kill-switch: `${productKey}.rasp` flag
+## Runtime kill-switch: `${productKey}.disable-rasp` flag
 
-RASP only actually starts when **both** are true:
+RASP is **always on** unless `manifest.raspPolicy.enabled` is false or the opt-out
+PostHog flag `${productKey}.disable-rasp` is ON. Unseen/OFF (including a flag server that
+is unreachable at first launch) ⇒ RASP runs. When the kill switch is ON, bootstrap logs a
+warning and emits the `rasp.disabled` metric (=1); RASP does not start. For
+`apps/penguin_reference` the key is **`penguin_reference.disable-rasp`**.
 
-1. `manifest.raspPolicy.enabled`
-2. The PostHog flag `${productKey}.rasp` is on (default OFF; unseen ⇒ false)
+Debug/emulator builds still run RASP but never terminate (enforcement is release-only,
+below): threats are reported via metric + log only.
 
-For `apps/penguin_reference` (`productKey: 'penguinm'`) that flag key is
-**`penguinm.rasp`**. This is a genuine runtime kill-switch, independent of the build —
-flip it off in PostHog and every app instance stops starting RASP on its next flag
-refresh, no redeploy needed. In tests (no PostHog/flag cache), the flag is always unseen
-⇒ false, so RASP never starts and no native engine is touched.
+## iOS bundle IDs
+
+An iOS **release** build with empty `RaspConfig.bundleIds` throws `RaspConfigError`
+during bootstrap — the app does not start and an OTel error log is emitted. A **debug**
+iOS build with empty bundle IDs logs a warning and starts an android-only config.
+(App-identity plumbing for bundle IDs is tracked in issue #5.)
 
 ## Build-time enforcement toggle: `RASP_ENFORCE`
 

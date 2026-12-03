@@ -25,16 +25,16 @@ void main() {
   group('RaspPolicy defaults', () {
     test('const RaspPolicy() has expected defaults', () {
       const policy = RaspPolicy();
-      expect(policy.enabled, isFalse);
+      expect(policy.enabled, isTrue);
       expect(policy.blockThreats, RaspPolicy.defaultBlockThreats);
-      expect(policy.minAndroidSdk, isNull);
+      expect(policy.minAndroidSdk, 24);
       expect(policy.minIosVersion, isNull);
     });
 
     test('RaspPolicy value equality', () {
       const a = RaspPolicy(enabled: true, minAndroidSdk: 26);
       const b = RaspPolicy(enabled: true, minAndroidSdk: 26);
-      const c = RaspPolicy();
+      const c = RaspPolicy(enabled: false);
       expect(a, b);
       expect(a.hashCode, b.hashCode);
       expect(a, isNot(c));

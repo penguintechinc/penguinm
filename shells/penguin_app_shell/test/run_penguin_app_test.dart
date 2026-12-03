@@ -144,6 +144,9 @@ void main() {
           ..queueLogin(Result.ok(_session()));
         final services = ShellServices(
           connectivityMonitor: FakeConnectivityMonitor(),
+          raspEngine: FakeRaspEngine(),
+          raspAndroidSdkDetector: () async => null,
+          raspIosVersionDetector: () async => null,
           authBackend: authBackend,
           telemetryExporter: exporter,
           // FlagCache's first `.load()` resolves `SharedPreferences.
@@ -202,6 +205,9 @@ void main() {
         final fakeMonitor = FakeConnectivityMonitor();
         final services = ShellServices(
           connectivityMonitor: fakeMonitor,
+          raspEngine: FakeRaspEngine(),
+          raspAndroidSdkDetector: () async => null,
+          raspIosVersionDetector: () async => null,
           authBackend: FakeAuthBackend(),
           telemetryExporter: InMemoryTelemetryExporter(),
           flagCache: InMemoryFlagCache(),

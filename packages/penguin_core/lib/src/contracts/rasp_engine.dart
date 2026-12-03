@@ -80,12 +80,13 @@ enum RaspAction {
 
 /// Per-app RASP policy carried on `AppManifest`.
 final class RaspPolicy {
-  /// Creates a RASP policy; defaults to disabled with the standard
-  /// block-by-default threat set and no OS-version gate.
+  /// Creates a RASP policy; defaults to always-on with the standard
+  /// block-by-default threat set and an Android minSdk 24 gate. Runtime
+  /// opt-out is the `${productKey}.disable-rasp` kill-switch flag.
   const RaspPolicy({
-    this.enabled = false,
+    this.enabled = true,
     this.blockThreats = defaultBlockThreats,
-    this.minAndroidSdk,
+    this.minAndroidSdk = 24,
     this.minIosVersion,
   });
 
@@ -96,8 +97,8 @@ final class RaspPolicy {
   /// other types only alert.
   final Set<RaspThreatType> blockThreats;
 
-  /// Minimum supported Android SDK level; null disables the OS-version
-  /// gate on Android.
+  /// Minimum supported Android SDK level (default 24); null disables the
+  /// OS-version gate on Android.
   final int? minAndroidSdk;
 
   /// Minimum supported iOS version string; null disables the OS-version

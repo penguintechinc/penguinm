@@ -99,6 +99,9 @@ void main() {
             connectivityMonitor: FakeConnectivityMonitor(),
             flagCache: InMemoryFlagCache(),
             authBackend: FakeAuthBackend(),
+            raspEngine: FakeRaspEngine(),
+            raspAndroidSdkDetector: () async => null,
+            raspIosVersionDetector: () async => null,
           ),
         );
 
