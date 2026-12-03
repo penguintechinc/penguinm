@@ -329,5 +329,184 @@ void main() {
         expect(lb.valueOrNull!.single.username, 'alice');
       },
     );
+
+    test(
+      'covers fetchChatHistory beforeId, flat updateProfile, forum posts/replies, town hall, voice actions, and message leaderboard',
+      () async {
+        final seenPaths = <String>[];
+        final seenQueries = <Map<String, String>>[];
+        final repo = WaddlesRepository(
+          _clientFor(
+            MockClient((request) async {
+              final path = request.url.path;
+              seenPaths.add('${request.method} $path');
+              seenQueries.add(request.url.queryParameters);
+              if (path.endsWith('/chat/history')) {
+                return http.Response(
+                  jsonEncode({'messages': <Object?>[], 'has_more': false}),
+                  200,
+                );
+              }
+              if (path == '/api/v1/user/profile' && request.method == 'PUT') {
+                return http.Response(
+                  jsonEncode({
+                    'userId': 42,
+                    'username': 'alice',
+                    'displayName': 'Alice Flat',
+                    'bio': 'New bio',
+                    'location': 'NYC',
+                    'websiteUrl': 'https://example.com',
+                    'visibility': 'private',
+                    'showActivity': false,
+                    'showCommunities': false,
+                  }),
+                  200,
+                );
+              }
+              if (path.endsWith('/interact/forum/10/posts') &&
+                  request.method == 'GET') {
+                return http.Response(
+                  jsonEncode({
+                    'posts': [
+                      {
+                        'id': 201,
+                        'channel_id': 10,
+                        'title': 'Post 1',
+                        'body': 'Body 1',
+                      },
+                    ],
+                  }),
+                  200,
+                );
+              }
+              if (path.endsWith('/interact/forum/10/posts/201')) {
+                return http.Response(
+                  jsonEncode({
+                    'post': {
+                      'id': 201,
+                      'channel_id': 10,
+                      'title': 'Post 1',
+                      'body': 'Body 1',
+                    },
+                  }),
+                  200,
+                );
+              }
+              if (path.endsWith('/posts/201/replies')) {
+                return http.Response(
+                  jsonEncode({
+                    'reply': {'id': 301, 'post_id': 201, 'body': 'Nice!'},
+                  }),
+                  201,
+                );
+              }
+              if (path.endsWith('/town-hall') && request.method == 'POST') {
+                return http.Response(
+                  jsonEncode({
+                    'room_id': 'th-2',
+                    'label': 'Town Hall',
+                    'locked': false,
+                    'participant_count': 1,
+                    'created': true,
+                  }),
+                  200,
+                );
+              }
+              if (path.endsWith('/voice/rooms') && request.method == 'POST') {
+                return http.Response(
+                  jsonEncode({
+                    'room_id': 'r-2',
+                    'community_id': 'c-1',
+                    'label': 'Study',
+                    'max_publishers': 8,
+                    'publisher_ids': <String>[],
+                    'subscriber_count': 0,
+                    'locked': false,
+                  }),
+                  201,
+                );
+              }
+              if (path.endsWith('/raise-hand')) {
+                return http.Response(
+                  jsonEncode({
+                    'hand': {
+                      'participant_id': 'p1',
+                      'display_name': 'Alice',
+                      'raised_at': 1000,
+                    },
+                  }),
+                  200,
+                );
+              }
+              if (path.endsWith('/lower-hand')) {
+                return http.Response('{}', 200);
+              }
+              if (path.endsWith('/leaderboard/messages')) {
+                return http.Response(
+                  jsonEncode({
+                    'leaderboard': [
+                      {'rank': 1, 'username': 'bob', 'value': 42},
+                    ],
+                  }),
+                  200,
+                );
+              }
+              return http.Response('[]', 200);
+            }),
+          ),
+        );
+
+        final history = await repo.fetchChatHistory(
+          'c-1',
+          beforeId: 99,
+          limit: 10,
+        );
+        expect(history.isOk, isTrue);
+        expect(seenQueries.last['before_id'], '99');
+
+        final updated = await repo.updateProfile(
+          displayName: 'Alice Flat',
+          bio: 'New bio',
+          location: 'NYC',
+          websiteUrl: 'https://example.com',
+          visibility: 'private',
+          showActivity: false,
+          showCommunities: false,
+        );
+        expect(updated.valueOrNull!.displayName, 'Alice Flat');
+
+        final posts = await repo.fetchForumPosts('c-1', 10, page: 2, limit: 15);
+        expect(posts.valueOrNull!.single.id, 201);
+
+        final singlePost = await repo.fetchForumPost('c-1', 10, 201);
+        expect(singlePost.valueOrNull!.title, 'Post 1');
+
+        final reply = await repo.createForumReply('c-1', 201, body: 'Nice!');
+        expect(reply.valueOrNull!.id, 301);
+
+        final th = await repo.ensureTownHall('c-1');
+        expect(th.valueOrNull!.roomId, 'th-2');
+
+        final room = await repo.createVoiceRoom('c-1', label: 'Study');
+        expect(room.valueOrNull!.label, 'Study');
+
+        final hand = await repo.raiseHand('c-1', 'r-2');
+        expect(hand.valueOrNull!.participantId, 'p1');
+
+        final lowered = await repo.lowerHand('c-1', 'r-2');
+        expect(lowered.isOk, isTrue);
+
+        final msgLb = await repo.fetchMessageLeaderboard(
+          'c-1',
+          period: 'month',
+        );
+        expect(msgLb.valueOrNull!.single.username, 'bob');
+        expect(seenQueries.last['period'], 'month');
+
+        // Exercise _asMap fallback when server returns non-Map JSON (e.g. list).
+        final emptyFallback = await repo.fetchCommunities();
+        expect(emptyFallback.valueOrNull, isEmpty);
+      },
+    );
   });
 }

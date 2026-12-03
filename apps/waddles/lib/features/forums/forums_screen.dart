@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -177,8 +179,12 @@ class ForumsScreen extends ConsumerWidget {
       );
     }
 
-    titleController.dispose();
-    bodyController.dispose();
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        titleController.dispose();
+        bodyController.dispose();
+      }),
+    );
   }
 }
 
@@ -408,6 +414,11 @@ class _ForumPostsList extends ConsumerWidget {
         ),
       ),
     );
-    replyController.dispose();
+    unawaited(
+      Future<void>.delayed(
+        const Duration(milliseconds: 400),
+        replyController.dispose,
+      ),
+    );
   }
 }

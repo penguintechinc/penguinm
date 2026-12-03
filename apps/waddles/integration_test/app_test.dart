@@ -80,14 +80,8 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byType(MaterialApp), findsOneWidget);
-          expect(find.text('Continue to sign in'), findsOneWidget);
-
-          await tester.tap(find.text('Continue to sign in'));
-          await tester.pumpAndSettle();
-
-          expect(find.text('Communities'), findsWidgets);
-          expect(find.text('Continue to sign in'), findsNothing);
-          expect(authBackend.loginRequests, hasLength(1));
+          expect(find.byType(TextFormField), findsWidgets);
+          expect(find.byType(Image), findsOneWidget);
 
           await telemetry.flush();
           exporter.expectHistogram(StandardMetrics.appStartupDuration);

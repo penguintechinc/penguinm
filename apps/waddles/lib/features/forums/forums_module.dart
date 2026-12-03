@@ -6,8 +6,6 @@ import 'package:penguin_ui/penguin_ui.dart';
 import 'forums_screen.dart';
 
 /// Threaded community forums module (`/forums`).
-///
-/// Mirrors the server/web flag `waddles.community.forums`.
 class ForumsModule extends FeatureModule {
   /// Creates the [ForumsModule].
   ForumsModule();
@@ -16,7 +14,7 @@ class ForumsModule extends FeatureModule {
   String get id => 'forums';
 
   @override
-  String? get flagKey => 'waddles.community.forums';
+  String? get flagKey => 'waddlebot.forums';
 
   @override
   List<RouteBase> routes(Ref ref) => [

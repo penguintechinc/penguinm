@@ -1,5 +1,8 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_ui/penguin_ui.dart';
 import '../../core/models/models.dart';
@@ -117,6 +120,7 @@ class _ProfileBody extends ConsumerWidget {
                 title: const Text('Show Communities'),
                 trailing: Text(profile.showCommunities ? 'On' : 'Off'),
               ),
+              const _TelemetryOptInTile(),
             ],
           ),
         ),
@@ -191,7 +195,39 @@ class _ProfileBody extends ConsumerWidget {
       );
     }
 
-    displayNameController.dispose();
-    bioController.dispose();
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        displayNameController.dispose();
+        bioController.dispose();
+      }),
+    );
+  }
+}
+
+class _TelemetryOptInTile extends ConsumerWidget {
+  const _TelemetryOptInTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    bool enabled;
+    var hasProvider = true;
+    try {
+      enabled = ref.watch(telemetryLogsAndTracesOptInProvider);
+    } catch (_) {
+      enabled = true;
+      hasProvider = false;
+    }
+    return SwitchListTile(
+      key: const Key('profile_telemetry_opt_in_switch'),
+      secondary: const Icon(Icons.analytics_outlined),
+      title: const Text('Anonymized logs & traces'),
+      subtitle: const Text('Opt out of anonymized diagnostic logs and traces'),
+      value: enabled,
+      onChanged: hasProvider
+          ? (value) => ref
+                .read(telemetryLogsAndTracesOptInProvider.notifier)
+                .setEnabled(value)
+          : null,
+    );
   }
 }

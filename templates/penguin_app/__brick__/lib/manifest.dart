@@ -24,16 +24,12 @@ AppManifest buildManifestFor({required AppConfig config}) {
     appName: '{{name}}',
     appVersion: appVersion,
     config: config,
-    auth: AuthConfig.hosted(
-      issuer: config.apiBaseUrl,
-      clientId: const String.fromEnvironment(
-        'OAUTH_CLIENT_ID',
-        defaultValue: '{{org}}.{{name}}',
-      ),
-      redirectUri: const String.fromEnvironment(
-        'OAUTH_REDIRECT_URI',
-        defaultValue: '{{org}}.{{name}}.dev://oauth/callback',
-      ),
+    auth: const AuthConfig.password(
+      loginPath: '/api/v1/auth/login',
+      refreshPath: '/api/v1/auth/refresh',
+      logoutPath: '/api/v1/auth/logout',
+      profilePath: '/api/v1/auth/me',
+      mfa: true,
     ),
     brand: const AppBrand(displayName: '{{display_name}}'),
     features: const [HomeModule()],

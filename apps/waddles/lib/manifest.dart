@@ -30,18 +30,14 @@ AppManifest buildManifestFor({required AppConfig config}) {
     appName: 'waddles',
     appVersion: appVersion,
     config: config,
-    auth: AuthConfig.hosted(
-      issuer: config.apiBaseUrl,
-      clientId: const String.fromEnvironment(
-        'OAUTH_CLIENT_ID',
-        defaultValue: 'io.penguintech.waddles',
-      ),
-      redirectUri: const String.fromEnvironment(
-        'OAUTH_REDIRECT_URI',
-        defaultValue: 'io.penguintech.waddles.dev://oauth/callback',
-      ),
+    auth: const AuthConfig.password(
+      loginPath: '/api/v1/auth/login',
+      refreshPath: '/api/v1/auth/refresh',
+      logoutPath: '/api/v1/auth/logout',
+      profilePath: '/api/v1/auth/me',
+      mfa: true,
     ),
-    brand: const AppBrand(displayName: 'Waddles'),
+    brand: const AppBrand(displayName: 'Waddles', logoAsset: 'assets/logo.png'),
     features: [
       CommunitiesModule(),
       ChatModule(),
@@ -50,6 +46,18 @@ AppManifest buildManifestFor({required AppConfig config}) {
       ActivityModule(),
       LeaderboardModule(),
       ProfileModule(),
+    ],
+    serverPresets: [
+      ServerPreset(label: 'Global', url: Uri.parse('https://app.waddles.app')),
+      ServerPreset(label: 'EU', url: Uri.parse('https://eu-app.waddles.app')),
+      ServerPreset(
+        label: 'Beta',
+        url: Uri.parse('https://waddles.penguintech.cloud'),
+      ),
+      ServerPreset(
+        label: 'Alpha',
+        url: Uri.parse('https://waddles-alpha.penguintech.cloud:8443'),
+      ),
     ],
     applicationId: 'io.penguintech.waddles',
   );

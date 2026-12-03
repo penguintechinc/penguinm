@@ -8,6 +8,7 @@ export 'src/instruments.dart';
 export 'src/logger.dart';
 export 'src/meter.dart';
 export 'src/noop_exporter.dart';
+export 'src/otel_txt_resolver.dart' show OtelTxtResolver;
 export 'src/otlp_http_json_exporter.dart';
 export 'src/otlp_json.dart';
 export 'src/providers.dart';
