@@ -60,13 +60,8 @@ repos:
         exclude: ^\.dart_tool/
 
       - id: flutter-analyze
-        name: flutter analyze --fatal-infos (packages affected by staged .dart files)
-        entry: >-
-          bash -c 'set -euo pipefail; dirs=""; for f in "$@"; do
-          d=$(dirname "$f"); while [ "$d" != "." ] && [ ! -f "$d/pubspec.yaml" ]; do
-          d=$(dirname "$d"); done; if [ -f "$d/pubspec.yaml" ]; then case " $dirs " in
-          *" $d "*) ;; *) dirs="$dirs $d";; esac; fi; done; for d in $dirs; do
-          echo "flutter analyze: $d"; (cd "$d" && flutter analyze --fatal-infos); done' --
+        name: flutter analyze --fatal-infos (toolchain image; packages affected by staged .dart files)
+        entry: tooling/scripts/flutter-analyze.sh
         language: system
         files: \.dart$
         exclude: ^\.dart_tool/

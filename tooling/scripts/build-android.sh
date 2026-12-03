@@ -135,7 +135,13 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 echo "build-android.sh: building apps/$APP ($FLAVOR, $FORMAT) inside $IMAGE"
-docker run --rm -u 1000 -v "$PWD":/work -w "/work/apps/$APP" "$IMAGE" bash -c "$BUILD_CMD"
+# Forward only the signing secrets that are set (names only - values never hit argv);
+# PENGUIN_ANDROID_KEYSTORE_PATH must be a path visible inside the container (under /work).
+ENV_ARGS=()
+for v in PENGUIN_ANDROID_KEYSTORE_PATH PENGUIN_ANDROID_KEYSTORE_PASSWORD PENGUIN_ANDROID_KEY_ALIAS PENGUIN_ANDROID_KEY_PASSWORD; do
+  if [ -n "${!v:-}" ]; then ENV_ARGS+=(-e "$v"); fi
+done
+docker run --rm -u 1000 ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} -v "$PWD":/work -w "/work/apps/$APP" "$IMAGE" bash -c "$BUILD_CMD"
 
 if [ "$FORMAT" = "apk" ]; then
   SRC_DIR="apps/$APP/build/app/outputs/flutter-apk"
