@@ -55,6 +55,7 @@ extensions.configure<ApplicationExtension> {
     // release build. Full `flutter analyze` + dart lints remain the gate; re-enable once the
     // AGP/lint fix ships.
     lint {
+        // TEMPORARY: AGP lint K2 crash on .gradle.kts build scripts (findFirCompiledSymbol) — see penguinm issue "Restore Android lint gate"; do not remove without a working lint gate.
         checkReleaseBuilds = false
     }
 

@@ -114,6 +114,11 @@ if [ ! -d templates/penguin_app ]; then
   exit 1
 fi
 
+# .mason/bricks.json is a generated cache that records an ABSOLUTE brick path (stale in any
+# other checkout/worktree); it is gitignored and always rebuilt from the relative path in
+# mason.yaml so scaffolding works in a fresh clone or worktree.
+dart pub global run mason_cli:mason get
+
 # Create temporary JSON config with all brick variables.
 # Mason CLI 0.1.3 does not support variable flags; it requires a config file.
 MASON_CONFIG=$(mktemp)
