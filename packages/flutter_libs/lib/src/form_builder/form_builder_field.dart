@@ -130,6 +130,7 @@ class FormBuilderField extends StatelessWidget {
 
   Widget _buildDropdown() {
     return DropdownButtonFormField<String>(
+      key: ValueKey<String?>(value?.toString()),
       initialValue: value?.toString(),
       decoration: _inputDecoration,
       dropdownColor: ElderColors.slate800,
@@ -166,7 +167,9 @@ class FormBuilderField extends StatelessWidget {
   Widget _buildRadioGroup() {
     return RadioGroup<String>(
       groupValue: value?.toString(),
-      onChanged: (v) => onChanged(v),
+      onChanged: (v) {
+        if (!config.disabled) onChanged(v);
+      },
       child: Column(
         children:
             config.options?.map((opt) {

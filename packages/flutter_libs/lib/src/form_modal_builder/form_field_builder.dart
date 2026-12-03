@@ -274,6 +274,7 @@ class FormFieldBuilder extends StatelessWidget {
 
   Widget _buildDropdown() {
     return DropdownButtonFormField<dynamic>(
+      key: ValueKey<dynamic>(value ?? field.defaultValue),
       initialValue: value ?? field.defaultValue,
       decoration: _inputDecoration,
       dropdownColor: ElderColors.slate800,
@@ -347,7 +348,9 @@ class FormFieldBuilder extends StatelessWidget {
   Widget _buildRadioGroup() {
     return RadioGroup<dynamic>(
       groupValue: value,
-      onChanged: (v) => onChanged(v),
+      onChanged: (v) {
+        if (!field.disabled) onChanged(v);
+      },
       child: Column(
         children:
             field.options?.map((opt) {
