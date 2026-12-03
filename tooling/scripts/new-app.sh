@@ -12,10 +12,11 @@
 #
 # --overwrite (dir already exists):
 #   re-runs `mason make penguin_app` with --on-conflict overwrite to
-#   regenerate lib/ test/ env/ README.md CHANGELOG.md integration_test/ only
-#   — pubspec.yaml and android/ are backed up before the render and
-#   restored after, so hand-authored dependencies/config in either survive
-#   (ios/ is never touched: it is outside the brick's file list by design).
+#   regenerate lib/ test/ env/ README.md CHANGELOG.md integration_test/
+#   analysis_options.yaml only — pubspec.yaml, VERSION, and android/ are
+#   backed up before the render and restored after (if already present), so
+#   hand-authored dependencies/config/versions in them survive (ios/ is
+#   never touched: it is outside the brick's file list by design).
 #
 # Fails when: <name> is not snake_case, or apps/<name> already exists and
 # --overwrite was not passed.
@@ -30,9 +31,10 @@ penguin_app` from templates/penguin_app, then registers the app in the root
 pubspec.yaml workspace list (and melos.yaml/CI matrix where recognizable).
 
 --overwrite regenerates lib/ test/ env/ README.md CHANGELOG.md
-integration_test/ of an EXISTING app; pubspec.yaml and android/ are backed
-up beforehand and restored afterward so hand-authored changes survive
-(ios/ is untouched, outside the brick's file list).
+integration_test/ analysis_options.yaml of an EXISTING app; pubspec.yaml,
+VERSION, and android/ are backed up beforehand and restored afterward (when
+already present) so hand-authored changes survive (ios/ is untouched,
+outside the brick's file list).
 EOF
 }
 
@@ -99,8 +101,11 @@ fi
 if [ ! -d "$APP_DIR" ]; then
   echo "new-app.sh: flutter create --org io.penguintech --platforms android,ios --empty --project-name $NAME $APP_DIR"
   flutter create --org io.penguintech --platforms android,ios --empty --project-name "$NAME" "$APP_DIR"
+  # Remove flutter create's generic analysis_options.yaml so mason writes the
+  # brick's strict package:penguin_lints/analysis_options.yaml cleanly.
+  rm -f "$APP_DIR/analysis_options.yaml"
 else
-  echo "new-app.sh: --overwrite - $APP_DIR exists, skipping flutter create; pubspec.yaml/android/ backed up and restored, ios/ untouched"
+  echo "new-app.sh: --overwrite - $APP_DIR exists, skipping flutter create; pubspec.yaml/VERSION/android/ backed up and restored, ios/ untouched"
 fi
 
 MASON_VERSION="0.1.3"
@@ -127,15 +132,18 @@ cleanup() {
 trap cleanup EXIT
 
 # --overwrite clobbers everything mason's --on-conflict overwrite touches,
-# and the brick's own pubspec.yaml IS part of its file list — so without a
-# guard, --overwrite silently destroys any hand-authored dependency or
-# config a prior run added to $APP_DIR/pubspec.yaml (and, defensively,
-# android/, in case a future brick revision starts shipping one). Back
-# both up before the render and restore them after.
+# and the brick's own pubspec.yaml and VERSION ARE part of its file list —
+# so without a guard, --overwrite silently destroys any hand-authored
+# dependency/config in $APP_DIR/pubspec.yaml or bumped $APP_DIR/VERSION
+# (and, defensively, android/, in case a future brick revision starts
+# shipping one). Back them up before the render and restore them after.
 if [ "$OVERWRITE" -eq 1 ]; then
   BACKUP_DIR=$(mktemp -d)
   if [ -f "$APP_DIR/pubspec.yaml" ]; then
     cp "$APP_DIR/pubspec.yaml" "$BACKUP_DIR/pubspec.yaml"
+  fi
+  if [ -f "$APP_DIR/VERSION" ]; then
+    cp "$APP_DIR/VERSION" "$BACKUP_DIR/VERSION"
   fi
   if [ -d "$APP_DIR/android" ]; then
     cp -a "$APP_DIR/android" "$BACKUP_DIR/android"
@@ -162,6 +170,10 @@ if [ "$OVERWRITE" -eq 1 ] && [ -n "$BACKUP_DIR" ]; then
   if [ -f "$BACKUP_DIR/pubspec.yaml" ]; then
     cp "$BACKUP_DIR/pubspec.yaml" "$APP_DIR/pubspec.yaml"
     echo "new-app.sh: restored hand-authored $APP_DIR/pubspec.yaml (preserved across --overwrite)"
+  fi
+  if [ -f "$BACKUP_DIR/VERSION" ]; then
+    cp "$BACKUP_DIR/VERSION" "$APP_DIR/VERSION"
+    echo "new-app.sh: restored $APP_DIR/VERSION (preserved across --overwrite)"
   fi
   if [ -d "$BACKUP_DIR/android" ]; then
     rm -rf "$APP_DIR/android"

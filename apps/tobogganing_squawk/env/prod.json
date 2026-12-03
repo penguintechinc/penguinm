@@ -1,6 +1,6 @@
 {
   "PENGUIN_ENV": "prod",
-  "API_BASE_URL": "https://api.squawk.app",
+  "API_BASE_URL": "https://api.squawkmgr.app",
   "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.penguintech.cloud:4318",
   "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
   "POSTHOG_HOST": "https://posthog.penguintech.cloud",

@@ -2,7 +2,13 @@ import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_ui/penguin_ui.dart';
-import 'features/home/home_module.dart';
+
+import 'features/ai/ai_module.dart';
+import 'features/auth/elder_login_screen.dart';
+import 'features/auth/elder_portal_auth_backend.dart';
+import 'features/lookup/lookup_module.dart';
+import 'features/oncall/oncall_module.dart';
+import 'features/tickets/tickets_module.dart';
 
 /// Semantic version for Elder, kept in sync with `pubspec.yaml`.
 const String appVersion = '0.1.0';
@@ -21,22 +27,25 @@ AppManifest buildManifest() => buildManifestFor(
 AppManifest buildManifestFor({required AppConfig config}) {
   return AppManifest(
     productKey: config.productKey,
-    appName: 'elder',
+    appName: 'Elder',
     appVersion: appVersion,
     config: config,
-    auth: AuthConfig.hosted(
-      issuer: config.apiBaseUrl,
-      clientId: const String.fromEnvironment(
-        'OAUTH_CLIENT_ID',
-        defaultValue: 'io.penguintech.elder',
-      ),
-      redirectUri: const String.fromEnvironment(
-        'OAUTH_REDIRECT_URI',
-        defaultValue: 'io.penguintech.elder.dev://oauth/callback',
-      ),
+    auth: const AuthConfig.password(
+      loginPath: ElderPortalAuthBackend.loginPath,
+      refreshPath: ElderPortalAuthBackend.refreshPath,
+      logoutPath: ElderPortalAuthBackend.logoutPath,
+      profilePath: ElderPortalAuthBackend.mePath,
+      mfa: true,
     ),
     brand: const AppBrand(displayName: 'Elder'),
-    features: const [HomeModule()],
+    homeRoute: '/oncall',
+    features: const [
+      OnCallModule(),
+      TicketsModule(),
+      AiModule(),
+      LookupModule(),
+    ],
     applicationId: 'io.penguintech.elder',
+    loginBuilder: (context, ref) => const ElderLoginScreen(appName: 'Elder'),
   );
 }

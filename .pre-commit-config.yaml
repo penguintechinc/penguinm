@@ -56,8 +56,9 @@ repos:
         name: dart format --set-exit-if-changed (staged .dart files)
         entry: dart format --set-exit-if-changed
         language: system
+        require_serial: true
         files: \.dart$
-        exclude: ^\.dart_tool/
+        exclude: ^(\.dart_tool/|templates/[^/]+/__brick__/)
 
       - id: flutter-analyze
         name: flutter analyze --fatal-infos (packages affected by staged .dart files)
@@ -68,8 +69,9 @@ repos:
           *" $d "*) ;; *) dirs="$dirs $d";; esac; fi; done; for d in $dirs; do
           echo "flutter analyze: $d"; (cd "$d" && flutter analyze --fatal-infos); done' --
         language: system
+        require_serial: true
         files: \.dart$
-        exclude: ^\.dart_tool/
+        exclude: ^(\.dart_tool/|templates/[^/]+/__brick__/)
 
       - id: zizmor
         name: zizmor .github/workflows

@@ -1,5 +1,6 @@
 name: tobogganing_squawk
 description: Tobogganing Squawk mobile app
+version: 0.1.0+1
 publish_to: none
 resolution: workspace
 
@@ -39,8 +40,14 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
 
-  flutter_lints: 6.0.0
   mocktail: 1.0.5
+  penguin_lints:
+    path: ../../packages/penguin_lints
   penguin_testing:
     path: ../../packages/penguin_testing
+
+flutter:
+  uses-material-design: true

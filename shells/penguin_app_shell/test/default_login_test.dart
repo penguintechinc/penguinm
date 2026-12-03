@@ -30,11 +30,11 @@ class _FakeSessionStore extends SessionStore {
   }
 }
 
-AppConfig _config() => AppConfig(
+AppConfig _config({Uri? apiBaseUrl}) => AppConfig(
   productKey: 'product',
   appVersion: '1.0.0',
   environment: PenguinEnvironment.prealpha,
-  apiBaseUrl: Uri.parse('https://api.product.example'),
+  apiBaseUrl: apiBaseUrl ?? Uri.parse('https://api.product.example'),
   licenseServerUrl: 'https://license.penguintech.io',
 );
 
@@ -48,11 +48,12 @@ AppManifest _manifest({
   AuthConfig? auth,
   Widget Function(BuildContext, WidgetRef)? loginBuilder,
   AppBrand brand = const AppBrand(),
+  Uri? apiBaseUrl,
 }) => AppManifest(
   productKey: 'product',
   appName: 'Test App',
   appVersion: '1.0.0',
-  config: _config(),
+  config: _config(apiBaseUrl: apiBaseUrl),
   auth:
       auth ??
       AuthConfig.hosted(
@@ -65,26 +66,32 @@ AppManifest _manifest({
   brand: brand,
 );
 
-Future<void> _pump(
+Future<ProviderContainer> _pump(
   WidgetTester tester,
   AppManifest manifest, {
   required FakeAuthBackend authBackend,
 }) async {
   final overrides = <Override>[
+    initialAppConfigProvider.overrideWithValue(manifest.config),
+    keyValueStoreProvider.overrideWithValue(InMemoryKeyValueStore()),
     authBackendProvider.overrideWithValue(authBackend),
     sessionStoreProvider.overrideWithValue(_FakeSessionStore()),
   ];
+  late ProviderContainer container;
   await tester.pumpWidget(
     ProviderScope(
       overrides: overrides,
       child: MaterialApp(
         home: Consumer(
-          builder: (context, ref, _) =>
-              buildLoginScreen(context, ref, manifest),
+          builder: (context, ref, _) {
+            container = ProviderScope.containerOf(context);
+            return buildLoginScreen(context, ref, manifest);
+          },
         ),
       ),
     ),
   );
+  return container;
 }
 
 void main() {
@@ -106,6 +113,20 @@ void main() {
         expect(find.byType(TextFormField), findsNothing);
       },
     );
+
+    testWidgets('uses brand.displayName when provided', (tester) async {
+      final manifest = _manifest(
+        brand: const AppBrand(displayName: 'Branded Display'),
+      );
+      await _pump(
+        tester,
+        manifest,
+        authBackend: FakeAuthBackend()..queueLogin(Result.ok(_session())),
+      );
+
+      expect(find.text('Branded Display'), findsOneWidget);
+      expect(find.text('Test App'), findsNothing);
+    });
 
     testWidgets('renders a logo image when the brand specifies one', (
       tester,
@@ -188,6 +209,44 @@ void main() {
         // used instead of the hosted default.
         expect(find.text('Continue to sign in'), findsNothing);
         expect(find.byType(TextFormField), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'password login screen preserves base URL path prefix and updates when appConfigProvider changes',
+      (tester) async {
+        final manifest = _manifest(
+          auth: const AuthConfig.password(loginPath: '/api/v1/auth/login'),
+          apiBaseUrl: Uri.parse('https://api.example.com/cloud/v2/'),
+          brand: const AppBrand(displayName: 'Cloud Brand'),
+        );
+        final container = await _pump(
+          tester,
+          manifest,
+          authBackend: FakeAuthBackend(),
+        );
+
+        var builder = tester.widget<LoginPageBuilder>(
+          find.byType(LoginPageBuilder),
+        );
+        expect(
+          builder.apiConfig.loginUrl,
+          'https://api.example.com/cloud/v2/api/v1/auth/login',
+        );
+        expect(builder.branding.appName, 'Cloud Brand');
+
+        await container
+            .read(appConfigProvider.notifier)
+            .setApiBaseUrl(Uri.parse('https://other.example.com/tenant'));
+        await tester.pump();
+
+        builder = tester.widget<LoginPageBuilder>(
+          find.byType(LoginPageBuilder),
+        );
+        expect(
+          builder.apiConfig.loginUrl,
+          'https://other.example.com/tenant/api/v1/auth/login',
+        );
       },
     );
 

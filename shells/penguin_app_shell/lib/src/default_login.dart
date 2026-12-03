@@ -9,6 +9,15 @@ import 'package:penguin_ui/penguin_ui.dart';
 
 import 'app_manifest.dart';
 
+Uri _resolveEndpoint(Uri apiBaseUrl, String path) {
+  final basePath = apiBaseUrl.path.replaceFirst(RegExp(r'/+$'), '');
+  final relativePath = path.replaceFirst(RegExp(r'^/+'), '');
+  final joinedPath = relativePath.isEmpty
+      ? (basePath.isEmpty ? '/' : basePath)
+      : '$basePath/$relativePath';
+  return apiBaseUrl.replace(path: joinedPath);
+}
+
 /// The default login screen for every penguinm app: brand name/logo and a
 /// single "Continue to sign in" button that opens the hosted OIDC/SAML
 /// browser flow (`LoginRequest.interactive()`) — no credential fields are
@@ -112,11 +121,12 @@ Widget buildLoginScreen(
   final override = manifest.loginBuilder;
   if (override != null) return override(context, ref);
 
+  final displayName = manifest.brand.displayName ?? manifest.appName;
   final auth = manifest.auth;
   if (auth is PasswordAuthConfig) {
     return _PasswordLoginScreen(manifest: manifest, auth: auth);
   }
-  return HostedLoginScreen(appName: manifest.appName, brand: manifest.brand);
+  return HostedLoginScreen(appName: displayName, brand: manifest.brand);
 }
 
 /// Transitional in-app password login, wrapping flutter_libs
@@ -130,12 +140,12 @@ class _PasswordLoginScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final loginUrl = manifest.config.apiBaseUrl
-        .replace(path: auth.loginPath)
-        .toString();
+    final apiBaseUrl = ref.watch(appConfigProvider).apiBaseUrl;
+    final loginUrl = _resolveEndpoint(apiBaseUrl, auth.loginPath).toString();
+    final displayName = manifest.brand.displayName ?? manifest.appName;
     return LoginPageBuilder(
       apiConfig: LoginApiConfig(loginUrl: loginUrl),
-      branding: BrandingConfig(appName: manifest.appName),
+      branding: BrandingConfig(appName: displayName),
       mfaConfig: MFAConfig(enabled: auth.mfa),
       onLoginSuccess: (response) {
         unawaited(

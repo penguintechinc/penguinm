@@ -71,4 +71,9 @@ class TraceClient extends http.BaseClient {
       span.end();
     }
   }
+
+  @override
+  void close() {
+    _inner.close();
+  }
 }

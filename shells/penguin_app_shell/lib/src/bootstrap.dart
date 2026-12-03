@@ -7,12 +7,19 @@ import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_flags/penguin_flags.dart';
 import 'package:penguin_offline/penguin_offline.dart'
-    show ConnectivityMonitor, connectivityMonitorProvider;
+    show
+        ConnectivityMonitor,
+        OfflineDatabase,
+        connectivityMonitorProvider,
+        offlineDatabaseProvider,
+        openAppDatabase;
 import 'package:penguin_rasp/penguin_rasp.dart';
 import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_manifest.dart';
 import 'bootstrap_result.dart';
+import 'override_utils.dart';
 import 'rasp_terminate.dart';
 
 /// A [FlagSource] used when no PostHog host/project key is configured;
@@ -69,16 +76,16 @@ void _assertValidOtlpEndpoint(Uri? endpoint) {
 /// a fake or a pre-configured instance.
 ///
 /// This exists because [Bootstrap.run]'s generic `overrides` parameter
-/// cannot be used to fake any of the nine providers Bootstrap itself
-/// manages (see the class doc on [Bootstrap.run] for why — Riverpod
-/// rejects two overrides for the same provider in one container, and
-/// Bootstrap always appends its own). [ShellServices] is the supported
-/// seam for exactly that subset of managed collaborators that are
-/// platform- or network-bound and therefore risky or impossible to
-/// exercise for real under `flutter_test`/CI (most notably
-/// `ConnectivityMonitor`, backed by `connectivity_plus`, which has no
-/// working platform channel in many sandboxes and hangs — rather than
-/// failing fast — when started for real).
+/// cannot be used to fake any of the providers Bootstrap itself manages
+/// (see the class doc on [Bootstrap.run] for why — Riverpod rejects two
+/// overrides for the same provider in one container, and Bootstrap always
+/// appends its own). [ShellServices] is the supported seam for exactly
+/// that subset of managed collaborators that are platform- or
+/// network-bound and therefore risky or impossible to exercise for real
+/// under `flutter_test`/CI (most notably `ConnectivityMonitor`, backed by
+/// `connectivity_plus`, which has no working platform channel in many
+/// sandboxes and hangs — rather than failing fast — when started for
+/// real).
 ///
 /// Fields intentionally **not** included here: the HTTP client used by
 /// the flags sources, the auth backend, and the API client is not exposed
@@ -108,6 +115,8 @@ class ShellServices {
     this.flagCache,
     this.raspEngine,
     this.onRaspBlock,
+    this.offlineDatabase,
+    this.keyValueStore,
   });
 
   /// Replaces the real `connectivity_plus`-backed [ConnectivityMonitor]
@@ -156,15 +165,27 @@ class ShellServices {
   /// `raspTerminate` must never actually run under `flutter_test` (it hard
   /// exits the process). Null means: use `raspTerminate`.
   final void Function()? onRaspBlock;
+
+  /// Replaces the persistent `openAppDatabase` [OfflineDatabase]
+  /// Bootstrap would otherwise open from `path_provider`. Inject
+  /// `OfflineDatabase.inMemory()` in tests to avoid filesystem/plugin
+  /// access.
+  final OfflineDatabase? offlineDatabase;
+
+  /// Replaces the `SharedPreferencesStore`-backed [KeyValueStore]
+  /// Bootstrap would otherwise construct from `SharedPreferences`. Inject
+  /// `InMemoryKeyValueStore()` in tests to avoid `SharedPreferences`
+  /// platform-channel access.
+  final KeyValueStore? keyValueStore;
 }
 
 /// Resolves every cross-cutting provider a penguinm app needs — telemetry,
-/// feature flags, the auth backend, and the API client — from an
-/// [AppManifest], with every step fail-soft: a step that throws records a
-/// [BootstrapWarning] and falls back to a safe default instead of ever
-/// propagating out of [run]. Exposed as a static method (not a widget
-/// lifecycle) so it can be unit-tested directly, independent of
-/// `runPenguinApp`.
+/// key-value store, offline database, feature flags, RASP, auth backend,
+/// API client, and connectivity — from an [AppManifest], with every step
+/// fail-soft: a step that throws records a [BootstrapWarning] and falls
+/// back to a safe default instead of ever propagating out of [run].
+/// Exposed as a static method (not a widget lifecycle) so it can be
+/// unit-tested directly, independent of `runPenguinApp`.
 class Bootstrap {
   const Bootstrap._();
 
@@ -186,22 +207,23 @@ class Bootstrap {
   static RaspGuard? get activeRaspGuardForTest => _activeRaspGuard;
 
   /// Runs the full bootstrap sequence for [manifest], always building real
-  /// implementations for the nine providers it manages
-  /// (`initialAppConfigProvider`, `telemetryProvider`, `loggerProvider`,
-  /// `metricsSinkProvider`, `traceSinkProvider`, `featureFlagsProvider`,
-  /// `authBackendProvider`, `apiClientProvider`,
+  /// implementations for the providers it manages (`initialAppConfigProvider`,
+  /// `keyValueStoreProvider`, `offlineDatabaseProvider`, `telemetryProvider`,
+  /// `loggerProvider`, `metricsSinkProvider`, `traceSinkProvider`,
+  /// `featureFlagsProvider`, `authBackendProvider`, `apiClientProvider`,
   /// `connectivityMonitorProvider`) — unless [services] supplies a
   /// platform-/network-bound collaborator to use instead (see
-  /// [ShellServices]). Every entry in [overrides] must target a
-  /// *different* provider than the nine above (e.g. `clockProvider`,
-  /// `sessionStoreProvider`) — Riverpod rejects two overrides for the same
-  /// provider in one container, so [overrides] is merged into
-  /// `result.overrides` unchanged rather than de-duplicated against it; use
-  /// [services], not `overrides`, to fake any of the nine managed
-  /// providers through this entrypoint. To render `PenguinApp` against
-  /// fakes for *every* provider instead (widget/golden tests),
-  /// `pumpPenguinApp` remains the more convenient option — it does not
-  /// call [run] at all.
+  /// [ShellServices]).
+  ///
+  /// Every `FeatureModule.providerOverrides` entry in `manifest.features` is
+  /// merged before [overrides] (deduplicated last-wins by provider origin so
+  /// caller [overrides] can override module defaults in Riverpod 3 without
+  /// triggering duplicate-override assertions). Entries in [overrides] must
+  /// still target a *different* provider than the shell-managed ones above
+  /// (use [services], not [overrides], to fake any shell-managed provider
+  /// through this entrypoint). To render `PenguinApp` against fakes for
+  /// *every* provider instead (widget/golden tests), `pumpPenguinApp`
+  /// remains the more convenient option — it does not call [run] at all.
   static Future<BootstrapResult> run(
     AppManifest manifest, {
     ShellServices services = const ShellServices(),
@@ -209,7 +231,7 @@ class Bootstrap {
   }) async {
     final stopwatch = Stopwatch()..start();
     final warnings = <BootstrapWarning>[];
-    final config = manifest.config;
+    var config = manifest.config;
     final bootLogger = ConsoleLogger();
 
     // 1. Telemetry — logger/metrics/traces are always derived from
@@ -247,7 +269,79 @@ class Bootstrap {
     final metrics = TelemetryMetricsSink(telemetry.meter);
     final traces = TelemetryTraceSink(telemetry.tracer);
 
-    // 2. Feature flags — cache-first, background-refreshing;
+    // 2. Key-value store & persisted API base-URL override — resolved before
+    //    flags/auth/API client so any persisted override applies uniformly to
+    //    license-bypass evaluation, auth endpoints, and initial API requests.
+    KeyValueStore keyValueStore;
+    final injectedKeyValueStore = services.keyValueStore;
+    if (injectedKeyValueStore != null) {
+      keyValueStore = injectedKeyValueStore;
+    } else {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        keyValueStore = SharedPreferencesStore(prefs);
+      } catch (e, st) {
+        warnings.add(BootstrapWarning('key_value_store', e));
+        logger.log(
+          LogLevel.warn,
+          'key-value store bootstrap failed; falling back to InMemoryKeyValueStore',
+          attributes: {'error': e.toString()},
+          error: e,
+          stackTrace: st,
+        );
+        keyValueStore = InMemoryKeyValueStore();
+      }
+    }
+
+    try {
+      final persistedUrl = await keyValueStore.read(apiBaseUrlOverrideKey);
+      if (persistedUrl != null && persistedUrl.trim().isNotEmpty) {
+        final parsed = Uri.tryParse(persistedUrl.trim());
+        if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+          config = config.copyWith(apiBaseUrl: parsed);
+        } else {
+          logger.warn(
+            'ignoring invalid persisted apiBaseUrl override',
+            attributes: {'key': apiBaseUrlOverrideKey},
+          );
+        }
+      }
+    } catch (e, st) {
+      warnings.add(BootstrapWarning('key_value_store', e));
+      logger.log(
+        LogLevel.warn,
+        'reading persisted apiBaseUrl override failed; using build-time URL',
+        attributes: {'error': e.toString()},
+        error: e,
+        stackTrace: st,
+      );
+    }
+
+    // 3. Offline database — persistent sqlite file per product in real apps,
+    //    failing soft to an in-memory DB if path_provider/sqlite fails.
+    OfflineDatabase offlineDatabase;
+    final injectedDatabase = services.offlineDatabase;
+    if (injectedDatabase != null) {
+      offlineDatabase = injectedDatabase;
+    } else {
+      try {
+        offlineDatabase = await openAppDatabase(
+          productKey: manifest.productKey,
+        );
+      } catch (e, st) {
+        warnings.add(BootstrapWarning('offline_database', e));
+        logger.log(
+          LogLevel.warn,
+          'offline database bootstrap failed; falling back to in-memory database',
+          attributes: {'error': e.toString()},
+          error: e,
+          stackTrace: st,
+        );
+        offlineDatabase = OfflineDatabase.inMemory();
+      }
+    }
+
+    // 4. Feature flags — cache-first, background-refreshing;
     //    `FeatureFlags.initialize` never throws internally (every failure
     //    degrades to the existing cache), but the call is still guarded
     //    here so the "no step may throw" contract holds regardless.
@@ -279,8 +373,12 @@ class Bootstrap {
         stackTrace: st,
       );
     }
+    final featureFlagsOverride = featureFlagsProvider.overrideWith((ref) {
+      ref.onDispose(featureFlags.dispose);
+      return featureFlags;
+    });
 
-    // 3. RASP (runtime application self-protection) — gated by both the
+    // 5. RASP (runtime application self-protection) — gated by both the
     //    per-app policy and the `${productKey}.rasp` feature flag (default
     //    OFF), so it is a runtime kill-switch as well as a build toggle.
     //    Engine start/detection failures never escape this phase: recorded
@@ -326,7 +424,7 @@ class Bootstrap {
       );
     }
 
-    // 4. Auth backend — sync, plain-object construction; wrapped anyway so
+    // 6. Auth backend — sync, plain-object construction; wrapped anyway so
     //    a future change to either backend constructor can never escape.
     //    Skipped entirely when the caller injects one via `services`.
     AuthBackend authBackend;
@@ -355,22 +453,29 @@ class Bootstrap {
       }
     }
 
-    // 5. API client — a lazy override so it always resolves
+    // 7. API client — a lazy override so it always resolves
     //    `authControllerProvider.notifier` from whichever container ends
     //    up hosting the app (never a throwaway one built here), keeping
     //    the API client and the auth controller it takes tokens from in
-    //    the same provider scope.
-    final apiClientOverride = apiClientProvider.overrideWith(
-      (ref) => PenguinApiClient(
-        config: config,
+    //    the same provider scope, and syncing baseUrl changes when
+    //    `appConfigProvider` updates.
+    final apiClientOverride = apiClientProvider.overrideWith((ref) {
+      final client = PenguinApiClient(
+        config: ref.read(appConfigProvider),
         tokens: ref.watch(authControllerProvider.notifier),
         metrics: metrics,
         traces: traces,
         log: logger,
-      ),
-    );
+      );
+      ref.listen(
+        appConfigProvider,
+        (_, next) => client.setBaseUrl(next.apiBaseUrl),
+      );
+      ref.onDispose(client.close);
+      return client;
+    });
 
-    // 6. Connectivity monitor — a lazy override so `.start()` runs once,
+    // 8. Connectivity monitor — a lazy override so `.start()` runs once,
     //    lazily, in the container the app actually uses; its failure is
     //    caught inside the provider body itself (never synchronously, so
     //    a provider read can never throw) and only logged, since a
@@ -397,14 +502,24 @@ class Bootstrap {
       return monitor;
     });
 
-    final finalOverrides = <Override>[
+    final moduleAndCallerOverrides = mergeOverrides([
+      for (final module in manifest.features) ...module.providerOverrides,
       ...overrides,
+    ]);
+
+    final finalOverrides = <Override>[
+      ...moduleAndCallerOverrides,
       initialAppConfigProvider.overrideWithValue(config),
+      keyValueStoreProvider.overrideWithValue(keyValueStore),
+      offlineDatabaseProvider.overrideWith((ref) {
+        ref.onDispose(offlineDatabase.close);
+        return offlineDatabase;
+      }),
       telemetryProvider.overrideWithValue(telemetry),
       loggerProvider.overrideWithValue(logger),
       metricsSinkProvider.overrideWithValue(metrics),
       traceSinkProvider.overrideWithValue(traces),
-      featureFlagsProvider.overrideWithValue(featureFlags),
+      featureFlagsOverride,
       authBackendProvider.overrideWithValue(authBackend),
       apiClientOverride,
       connectivityOverride,

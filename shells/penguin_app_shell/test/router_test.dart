@@ -12,22 +12,36 @@ import 'package:penguin_telemetry/penguin_telemetry.dart' show StandardMetrics;
 import 'package:penguin_testing/penguin_testing.dart';
 import 'package:penguin_ui/penguin_ui.dart';
 
-class _TestModule extends FeatureModule {
-  _TestModule(this._flagKey);
+class _HomeModule extends FeatureModule {
+  _HomeModule({this.flagKeyOverride});
 
-  final String? _flagKey;
-
-  @override
-  String get id => 'test';
+  final String? flagKeyOverride;
 
   @override
-  String? get flagKey => _flagKey;
+  String get id => 'home';
+
+  @override
+  String? get flagKey => flagKeyOverride;
 
   @override
   List<RouteBase> routes(Ref ref) => [
     GoRoute(
       path: '/home',
-      builder: (context, state) => const Text('HOME_CONTENT'),
+      builder: (context, state) => Column(
+        children: [
+          const Text('HOME_CONTENT'),
+          TextButton(
+            onPressed: () => context.push('/home/detail'),
+            child: const Text('Push detail'),
+          ),
+        ],
+      ),
+      routes: [
+        GoRoute(
+          path: 'detail',
+          builder: (context, state) => const Text('HOME_DETAIL'),
+        ),
+      ],
     ),
   ];
 
@@ -38,6 +52,39 @@ class _TestModule extends FeatureModule {
       label: 'Home',
       icon: Icons.home,
       selectedIcon: Icons.home,
+    ),
+  ];
+}
+
+class _TicketsModule extends FeatureModule {
+  @override
+  String get id => 'tickets';
+
+  @override
+  String? get flagKey => 'product.tickets';
+
+  @override
+  List<RouteBase> routes(Ref ref) => [
+    GoRoute(
+      path: '/tickets',
+      builder: (context, state) => const Text('TICKETS_LIST'),
+      routes: [
+        GoRoute(
+          path: ':id',
+          builder: (context, state) =>
+              Text('TICKET_${state.pathParameters['id']}'),
+        ),
+      ],
+    ),
+  ];
+
+  @override
+  List<NavigationDestinationSpec> get destinations => const [
+    NavigationDestinationSpec(
+      route: '/tickets',
+      label: 'Tickets',
+      icon: Icons.confirmation_number,
+      selectedIcon: Icons.confirmation_number,
     ),
   ];
 }
@@ -58,9 +105,10 @@ Session _session() => Session(
 
 /// In-memory [SessionStore] stand-in — the real default touches
 /// `flutter_secure_storage`, which has no working platform implementation
-/// under `flutter_test` (it can hang waiting on a system secret-service
-/// that doesn't exist in this sandbox) rather than failing fast.
+/// under `flutter_test`.
 class _FakeSessionStore extends SessionStore {
+  _FakeSessionStore([this._stored]);
+
   Session? _stored;
 
   @override
@@ -96,14 +144,13 @@ class _Harness extends StatelessWidget {
   }
 }
 
-Future<ProviderContainer> _pumpAuthenticatedHarness(
+Future<(ProviderContainer, FakeFlagSource, FeatureFlags)>
+_pumpAuthenticatedHarness(
   WidgetTester tester,
   AppManifest manifest, {
-  required bool flagEnabled,
+  required Map<String, Object?> initialFlags,
 }) async {
-  final flagSource = FakeFlagSource(
-    initialResult: Result.ok({manifest.features.single.flagKey!: flagEnabled}),
-  );
+  final flagSource = FakeFlagSource(initialResult: Result.ok(initialFlags));
   final featureFlags = FeatureFlags(
     config: FlagsConfig(
       productKey: 'product',
@@ -117,9 +164,6 @@ Future<ProviderContainer> _pumpAuthenticatedHarness(
     cache: InMemoryFlagCache(),
     log: ConsoleLogger(),
   );
-  // `initialize()` fires its refresh unawaited (cache-first semantics), so
-  // wait for an explicit `refresh()` too — otherwise `isEnabled` would read
-  // the still-empty cache instead of `flagSource`'s scripted result.
   await featureFlags.initialize(distinctId: 'test');
   await featureFlags.refresh(distinctId: 'test');
 
@@ -153,42 +197,263 @@ Future<ProviderContainer> _pumpAuthenticatedHarness(
       .read(authControllerProvider.notifier)
       .login(const LoginRequest.interactive());
   await tester.pumpAndSettle();
-  return container;
+  return (container, flagSource, featureFlags);
 }
 
+AppManifest _twoModuleManifest({String? homeFlagKey}) => AppManifest(
+  productKey: 'product',
+  appName: 'Test App',
+  appVersion: '1.0.0',
+  config: _config(),
+  auth: AuthConfig.hosted(
+    issuer: Uri.parse('https://api.product.example'),
+    clientId: 'test',
+    redirectUri: 'io.penguintech.test://oauth/callback',
+  ),
+  features: [
+    _HomeModule(flagKeyOverride: homeFlagKey),
+    _TicketsModule(),
+  ],
+  homeRoute: '/home',
+);
+
 void main() {
-  testWidgets('flag ON: module route and destination are present', (
-    tester,
-  ) async {
-    final manifest = AppManifest(
-      productKey: 'product',
-      appName: 'Test App',
-      appVersion: '1.0.0',
-      config: _config(),
-      auth: AuthConfig.hosted(
-        issuer: Uri.parse('https://api.product.example'),
-        clientId: 'test',
-        redirectUri: 'io.penguintech.test://oauth/callback',
-      ),
-      features: [_TestModule('product.test')],
-      homeRoute: '/home',
-    );
+  testWidgets(
+    'flag ON with >=2 destinations: module routes and navigation destinations are present',
+    (tester) async {
+      await _pumpAuthenticatedHarness(
+        tester,
+        _twoModuleManifest(),
+        initialFlags: {'product.tickets': true},
+      );
 
-    await _pumpAuthenticatedHarness(tester, manifest, flagEnabled: true);
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+      expect(find.byIcon(Icons.home), findsOneWidget);
+      expect(find.byIcon(Icons.confirmation_number), findsOneWidget);
 
-    expect(find.text('HOME_CONTENT'), findsOneWidget);
-    expect(find.byIcon(Icons.home), findsOneWidget);
-
-    // Tapping the (only) destination exercises AppShellScaffold.onSelect,
-    // which just re-navigates to the same route here.
-    await tester.tap(find.byIcon(Icons.home));
-    await tester.pumpAndSettle();
-    expect(find.text('HOME_CONTENT'), findsOneWidget);
-  });
+      await tester.tap(find.byIcon(Icons.confirmation_number));
+      await tester.pumpAndSettle();
+      expect(find.text('TICKETS_LIST'), findsOneWidget);
+    },
+  );
 
   testWidgets(
-    'flag OFF: navigating to the module route renders the not-found page',
+    'flag OFF: flagged route redirects to manifest.homeRoute and hides its destination',
     (tester) async {
+      final (container, _, _) = await _pumpAuthenticatedHarness(
+        tester,
+        _twoModuleManifest(),
+        initialFlags: {'product.tickets': false},
+      );
+
+      // Only 1 destination is enabled (<2), so ResponsiveScaffold hides the
+      // nav bar altogether, and navigating to /tickets redirects back to /home.
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+      expect(find.byIcon(Icons.confirmation_number), findsNothing);
+
+      final router = ProviderScope.containerOf(
+        tester.element(find.text('HOME_CONTENT')),
+      ).read(goRouterProvider);
+      router.go('/tickets');
+      await tester.pumpAndSettle();
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+      expect(find.text('TICKETS_LIST'), findsNothing);
+
+      // Nested flagged sub-route also redirects to /home when flag is OFF.
+      router.go('/tickets/42');
+      await tester.pumpAndSettle();
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+      expect(find.text('TICKET_42'), findsNothing);
+
+      // Unknown routes still hit errorBuilder's Page not found screen.
+      router.go('/does-not-exist');
+      await tester.pumpAndSettle();
+      expect(find.text('Page not found: /does-not-exist'), findsOneWidget);
+
+      // Suppress unused local warning while ensuring container stays valid.
+      expect(container.read(authControllerProvider), isA<Authenticated>());
+    },
+  );
+
+  testWidgets(
+    'redirect loop guard: flagged homeRoute OFF does not loop when already at homeRoute',
+    (tester) async {
+      await _pumpAuthenticatedHarness(
+        tester,
+        _twoModuleManifest(homeFlagKey: 'product.home'),
+        initialFlags: {'product.home': false, 'product.tickets': true},
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'GoRouter does not reset navigation stack when FeatureFlags.refresh completes',
+    (tester) async {
+      final (_, flagSource, featureFlags) = await _pumpAuthenticatedHarness(
+        tester,
+        _twoModuleManifest(),
+        initialFlags: {'product.tickets': false},
+      );
+
+      final router = ProviderScope.containerOf(
+        tester.element(find.text('HOME_CONTENT')),
+      ).read(goRouterProvider);
+
+      // Push a detail route onto the navigation stack.
+      await tester.tap(find.text('Push detail'));
+      await tester.pumpAndSettle();
+      expect(find.text('HOME_DETAIL'), findsOneWidget);
+      expect(find.byIcon(Icons.confirmation_number), findsNothing);
+
+      // Now refresh flags so product.tickets flips ON.
+      flagSource.setResult(const Result.ok({'product.tickets': true}));
+      await featureFlags.refresh(distinctId: 'test');
+      await tester.pumpAndSettle();
+
+      // Router instance is preserved (stack still on /home/detail, not reset
+      // back to /home), while AppShellScaffold live-updates destinations!
+      expect(find.text('HOME_DETAIL'), findsOneWidget);
+      expect(find.byIcon(Icons.confirmation_number), findsOneWidget);
+      expect(router.canPop(), isTrue);
+
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'AppShellScaffold uses longest-prefix match so sub-routes keep parent tab selected',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final destinations = const [
+        NavigationDestinationSpec(
+          route: '/',
+          label: 'Root',
+          icon: Icons.home,
+          selectedIcon: Icons.home,
+        ),
+        NavigationDestinationSpec(
+          route: '/tickets',
+          label: 'Tickets',
+          icon: Icons.confirmation_number,
+          selectedIcon: Icons.confirmation_number,
+        ),
+        NavigationDestinationSpec(
+          route: '/tickets/archive',
+          label: 'Archive',
+          icon: Icons.archive,
+          selectedIcon: Icons.archive,
+        ),
+      ];
+
+      Future<int> selectedFor(String path) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: AppShellScaffold(
+                destinations: destinations,
+                currentPath: path,
+                child: const Text('BODY'),
+              ),
+            ),
+          ),
+        );
+        return tester
+            .widget<NavigationBar>(find.byType(NavigationBar))
+            .selectedIndex;
+      }
+
+      // Root matches only exact '/'.
+      expect(await selectedFor('/'), 0);
+      // Detail sub-route '/tickets/42' keeps '/tickets' selected.
+      expect(await selectedFor('/tickets/42'), 1);
+      // More specific '/tickets/archive/9' picks '/tickets/archive' over '/tickets'.
+      expect(await selectedFor('/tickets/archive/9'), 2);
+      // Sibling '/tickets-other' must NOT prefix-match '/tickets'.
+      expect(await selectedFor('/tickets-other'), 0);
+    },
+  );
+
+  testWidgets(
+    'authRedirect settles from Unknown without losing deep link before Unauthenticated/Authenticated',
+    (tester) async {
+      final flagSource = FakeFlagSource(
+        initialResult: const Result.ok({'product.tickets': true}),
+      );
+      final featureFlags = FeatureFlags(
+        config: FlagsConfig(
+          productKey: 'product',
+          posthogHost: 'https://posthog.example',
+          posthogProjectKey: 'phc_test',
+          licenseServerUrl: Uri.parse('https://license.penguintech.io'),
+        ),
+        flags: flagSource,
+        license: FakeLicenseSource(),
+        cache: InMemoryFlagCache(),
+        log: ConsoleLogger(),
+      );
+      await featureFlags.initialize(distinctId: 'test');
+      await featureFlags.refresh(distinctId: 'test');
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            featureFlagsProvider.overrideWithValue(featureFlags),
+            authBackendProvider.overrideWithValue(FakeAuthBackend()),
+            sessionStoreProvider.overrideWithValue(
+              _FakeSessionStore(_session()),
+            ),
+            apiClientProvider.overrideWith(
+              (ref) => PenguinApiClient(
+                config: _config(),
+                tokens: ref.watch(authControllerProvider.notifier),
+              ),
+            ),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              return _Harness(manifest: _twoModuleManifest());
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Still AuthState.unknown -> ShellRoute renders LoadingView instead of
+      // mounting HOME_CONTENT or flickering to /login.
+      expect(container.read(authControllerProvider), isA<Unknown>());
+      expect(find.text('Continue to sign in'), findsNothing);
+      expect(find.text('HOME_CONTENT'), findsNothing);
+      expect(find.byType(LoadingView), findsOneWidget);
+
+      // Once initialize() settles to Authenticated, it stays authenticated
+      // and mounts HOME_CONTENT.
+      await container.read(authControllerProvider.notifier).initialize();
+      await tester.pumpAndSettle();
+      expect(container.read(authControllerProvider), isA<Authenticated>());
+      expect(find.text('HOME_CONTENT'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ShellRoute does not mount home child initState while Unknown or Unauthenticated',
+    (tester) async {
+      var initCount = 0;
+
+      final probeModule = _CallbackHomeModule(
+        onInit: () {
+          initCount++;
+        },
+      );
       final manifest = AppManifest(
         productKey: 'product',
         appName: 'Test App',
@@ -199,18 +464,69 @@ void main() {
           clientId: 'test',
           redirectUri: 'io.penguintech.test://oauth/callback',
         ),
-        features: [_TestModule('product.test')],
+        features: [probeModule],
         homeRoute: '/home',
       );
 
-      await _pumpAuthenticatedHarness(tester, manifest, flagEnabled: false);
+      final flagSource = FakeFlagSource(initialResult: const Result.ok({}));
+      final featureFlags = FeatureFlags(
+        config: FlagsConfig(
+          productKey: 'product',
+          posthogHost: 'https://posthog.example',
+          posthogProjectKey: 'phc_test',
+          licenseServerUrl: Uri.parse('https://license.penguintech.io'),
+        ),
+        flags: flagSource,
+        license: FakeLicenseSource(),
+        cache: InMemoryFlagCache(),
+        log: ConsoleLogger(),
+      );
+      await featureFlags.initialize(distinctId: 'test');
 
-      // The module route is absent entirely, so landing on it renders the
-      // router's errorBuilder (a not-found ErrorView) instead of the module's
-      // content, and its destination never appears in the nav bar.
-      expect(find.text('HOME_CONTENT'), findsNothing);
-      expect(find.byIcon(Icons.home), findsNothing);
-      expect(find.textContaining('Page not found'), findsOneWidget);
+      final authBackend = FakeAuthBackend()..queueLogin(Result.ok(_session()));
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            featureFlagsProvider.overrideWithValue(featureFlags),
+            authBackendProvider.overrideWithValue(authBackend),
+            sessionStoreProvider.overrideWithValue(_FakeSessionStore()),
+            apiClientProvider.overrideWith(
+              (ref) => PenguinApiClient(
+                config: _config(),
+                tokens: ref.watch(authControllerProvider.notifier),
+              ),
+            ),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              return _Harness(manifest: manifest);
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Pre-auth (Unknown): LoadingView shown, home child initState not called.
+      expect(container.read(authControllerProvider), isA<Unknown>());
+      expect(initCount, 0);
+      expect(find.byType(LoadingView), findsOneWidget);
+
+      // Settles to Unauthenticated -> redirects to login, still never mounts home.
+      await container.read(authControllerProvider.notifier).initialize();
+      await tester.pumpAndSettle();
+      expect(container.read(authControllerProvider), isA<Unauthenticated>());
+      expect(initCount, 0);
+
+      // Login -> Authenticated: home child finally mounts once.
+      await container
+          .read(authControllerProvider.notifier)
+          .login(const LoginRequest.interactive());
+      await tester.pumpAndSettle();
+      expect(container.read(authControllerProvider), isA<Authenticated>());
+      expect(initCount, 1);
+      expect(find.text('PROBE_HOME'), findsOneWidget);
     },
   );
 
@@ -317,4 +633,54 @@ class _RecordingSpan implements SpanHandle {
 
   @override
   String get traceparent => '';
+}
+
+class _CallbackHomeModule extends FeatureModule {
+  _CallbackHomeModule({required this.onInit});
+
+  final VoidCallback onInit;
+
+  @override
+  String get id => 'probe-home';
+
+  @override
+  String? get flagKey => null;
+
+  @override
+  List<RouteBase> routes(Ref ref) => [
+    GoRoute(
+      path: '/home',
+      builder: (context, state) => _ProbeWidget(onInit: onInit),
+    ),
+  ];
+
+  @override
+  List<NavigationDestinationSpec> get destinations => const [
+    NavigationDestinationSpec(
+      route: '/home',
+      label: 'Home',
+      icon: Icons.home,
+      selectedIcon: Icons.home,
+    ),
+  ];
+}
+
+class _ProbeWidget extends StatefulWidget {
+  const _ProbeWidget({required this.onInit});
+
+  final VoidCallback onInit;
+
+  @override
+  State<_ProbeWidget> createState() => _ProbeWidgetState();
+}
+
+class _ProbeWidgetState extends State<_ProbeWidget> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const Text('PROBE_HOME');
 }

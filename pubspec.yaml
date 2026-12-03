@@ -14,6 +14,8 @@ workspace:
   - packages/penguin_update
   - packages/penguin_rasp
   - packages/penguin_ui
+  - packages/penguin_ai
+  - packages/penguin_diagram_viewer
   - packages/penguin_testing
   - packages/flutter_libs
   - packages/flutter_libs/example

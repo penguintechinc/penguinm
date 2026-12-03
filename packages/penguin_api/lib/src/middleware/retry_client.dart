@@ -30,6 +30,7 @@ class RetryClient extends http.BaseClient {
     Object? lastError;
 
     for (int attempt = 1; attempt <= _policy.maxAttempts; attempt++) {
+      response = null;
       try {
         // Every attempt gets its own fresh copy — the original `request` is
         // never itself sent, so it never gets marked finalized and can be
@@ -42,7 +43,7 @@ class RetryClient extends http.BaseClient {
           return response;
         }
 
-        // Compute retry delay
+        // Compute retry delay before discarding the response
         final retryAfter = _parseRetryAfter(response);
         final delay = retryAfter ?? _policy.delayFor(attempt, _rng);
 
@@ -50,6 +51,11 @@ class RetryClient extends http.BaseClient {
         if (attempt >= _policy.maxAttempts) {
           return response;
         }
+
+        // Drain/cancel the discarded response stream before backing off so the
+        // HTTP socket does not stay open during the delay.
+        await discardResponseStream(response);
+        response = null;
 
         // Wait before retrying
         await Future<void>.delayed(delay);
@@ -93,5 +99,10 @@ class RetryClient extends http.BaseClient {
       // Could also be an HTTP-date, but we only support seconds
       return null;
     }
+  }
+
+  @override
+  void close() {
+    _inner.close();
   }
 }

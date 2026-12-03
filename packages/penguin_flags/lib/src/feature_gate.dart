@@ -5,7 +5,7 @@ import 'providers.dart';
 
 /// Shows [child] when [flag] is enabled and (if given) [tier] is
 /// satisfied; otherwise shows [fallback] (or nothing). Watches
-/// `flagChangesProvider` so a [FeatureFlags.refresh] that changes the
+/// [flagRevisionProvider] so every [FeatureFlags.refresh] that changes the
 /// underlying flag/tier rebuilds this widget automatically.
 class FeatureGate extends ConsumerWidget {
   /// Creates a feature gate widget.
@@ -33,10 +33,11 @@ class FeatureGate extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final flags = ref.watch(featureFlagsProvider);
-    // Subscribing via watch (not listen) makes this widget rebuild whenever
-    // FeatureFlags.changes emits — a listen-only callback does not trigger
-    // a rebuild on its own.
-    ref.watch(flagChangesProvider);
+    // Subscribing via watch on the integer revision stream (not listen, and
+    // not StreamProvider<void> whose AsyncData(null) == AsyncData(null) stops
+    // notifying after the first refresh) makes this widget rebuild on every
+    // FeatureFlags.changes emission.
+    ref.watch(flagRevisionProvider);
 
     final enabled = flags.isEnabled(flag);
     final tierSatisfied = tier == null || flags.hasTier(tier!);

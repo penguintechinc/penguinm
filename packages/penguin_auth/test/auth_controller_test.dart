@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:penguin_auth/penguin_auth.dart';
@@ -59,6 +61,70 @@ class FakeAppAuthFacade implements AppAuthFacade {
 class ThrowingSessionStore extends SessionStore {
   @override
   Future<Session?> load() async => throw StateError('storage unavailable');
+}
+
+/// In-memory [FlutterSecureStorage] fake supporting scripted write failures and
+/// paused writes so tests can drive real [SessionStore] instances through
+/// [StorageFailure] and async write-race paths.
+class _ScriptedSecureStorage extends Fake implements FlutterSecureStorage {
+  final Map<String, String> data = {};
+  bool failNextWrite = false;
+  bool failAllWrites = false;
+  Completer<void>? pendingWrite;
+  int deleteCallCount = 0;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => data[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    final pending = pendingWrite;
+    pendingWrite = null;
+    final shouldFail = failAllWrites || failNextWrite;
+    failNextWrite = false;
+    if (pending != null) {
+      await pending.future;
+    }
+    if (shouldFail) {
+      throw PlatformException(code: 'write_error', message: 'keychain locked');
+    }
+    if (value == null) {
+      data.remove(key);
+    } else {
+      data[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    deleteCallCount++;
+    data.remove(key);
+  }
 }
 
 /// Waits for any already-queued microtask chains (mock `Future`s, the fake
@@ -1202,6 +1268,588 @@ void main() {
         );
         expect(sessionStore.stored?.accessToken, newSession.accessToken);
       });
+
+      test(
+        'a stale login paused during save and superseded by a newer login '
+        'never clears storage and preserves the newer saved session',
+        () async {
+          final firstSession = _buildSession(clock: clock, sub: 'first-user');
+          final secondSession = _buildSession(clock: clock, sub: 'second-user');
+          var loginCalls = 0;
+          when(() => backend.login(any())).thenAnswer((_) async {
+            loginCalls++;
+            return Result.ok(loginCalls == 1 ? firstSession : secondSession);
+          });
+
+          final container = buildContainer();
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final pauseCompleter = sessionStore.pauseNextSave();
+          final firstLoginFuture = controller.login(
+            const LoginRequest.interactive(),
+          );
+          await flushMicrotasks();
+
+          final secondResult = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          expect(secondResult.isOk, isTrue);
+          expect(sessionStore.stored?.accessToken, secondSession.accessToken);
+
+          pauseCompleter.complete();
+          final firstResult = await firstLoginFuture;
+
+          expect(firstResult.isOk, isFalse);
+          expect(sessionStore.clearCallCount, 0);
+          final state = container.read(authControllerProvider);
+          expect(state, isA<Authenticated>());
+          expect(
+            (state as Authenticated).session.accessToken,
+            secondSession.accessToken,
+          );
+          expect(sessionStore.stored?.accessToken, secondSession.accessToken);
+        },
+      );
+
+      test(
+        'a stale refresh paused during save and superseded by a newer login '
+        'never clears storage and preserves the newer saved session',
+        () async {
+          final initialSession = _buildSession(clock: clock, sub: 'old-user');
+          sessionStore = FakeSessionStore(initial: initialSession);
+          final refreshedSession = _buildSession(
+            clock: clock,
+            sub: 'old-user',
+            expiresIn: const Duration(hours: 2),
+          );
+          final newLoginSession = _buildSession(clock: clock, sub: 'new-user');
+
+          when(
+            () => backend.refresh(any()),
+          ).thenAnswer((_) async => Result.ok(refreshedSession));
+          when(
+            () => backend.login(any()),
+          ).thenAnswer((_) async => Result.ok(newLoginSession));
+
+          final container = buildContainer();
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final pauseCompleter = sessionStore.pauseNextSave();
+          final refreshFuture = controller.refresh();
+          await flushMicrotasks();
+
+          final loginResult = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          expect(loginResult.isOk, isTrue);
+
+          pauseCompleter.complete();
+          final refreshed = await refreshFuture;
+
+          expect(refreshed, isFalse);
+          expect(sessionStore.clearCallCount, 0);
+          final state = container.read(authControllerProvider);
+          expect(state, isA<Authenticated>());
+          expect(
+            (state as Authenticated).session.accessToken,
+            newLoginSession.accessToken,
+          );
+          expect(sessionStore.stored?.accessToken, newLoginSession.accessToken);
+        },
+      );
+
+      test(
+        'a stale login superseded by logout then a newer login never wipes the '
+        'newer saved session',
+        () async {
+          final firstSession = _buildSession(clock: clock, sub: 'first-user');
+          final secondSession = _buildSession(clock: clock, sub: 'second-user');
+          var loginCalls = 0;
+          when(() => backend.login(any())).thenAnswer((_) async {
+            loginCalls++;
+            return Result.ok(loginCalls == 1 ? firstSession : secondSession);
+          });
+          when(
+            () => backend.logout(any()),
+          ).thenAnswer((_) async => const Result.ok(null));
+
+          final container = buildContainer();
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final pauseCompleter = sessionStore.pauseNextSave();
+          final firstLoginFuture = controller.login(
+            const LoginRequest.interactive(),
+          );
+          await flushMicrotasks();
+
+          await controller.logout();
+          expect(sessionStore.clearCallCount, 1);
+
+          final secondResult = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          expect(secondResult.isOk, isTrue);
+
+          pauseCompleter.complete();
+          final firstResult = await firstLoginFuture;
+
+          expect(firstResult.isOk, isFalse);
+          // Only logout() itself called clear(); the superseded first login
+          // must not call clear() over the newer login.
+          expect(sessionStore.clearCallCount, 1);
+          expect(sessionStore.stored?.accessToken, secondSession.accessToken);
+          expect(
+            (container.read(authControllerProvider) as Authenticated)
+                .session
+                .accessToken,
+            secondSession.accessToken,
+          );
+        },
+      );
+
+      test(
+        'reconcile clears if logout occurs while restoring active session after '
+        'a superseded save',
+        () async {
+          final firstSession = _buildSession(clock: clock, sub: 'first-user');
+          final secondSession = _buildSession(clock: clock, sub: 'second-user');
+          var loginCalls = 0;
+          when(() => backend.login(any())).thenAnswer((_) async {
+            loginCalls++;
+            return Result.ok(loginCalls == 1 ? firstSession : secondSession);
+          });
+          when(
+            () => backend.logout(any()),
+          ).thenAnswer((_) async => const Result.ok(null));
+
+          final container = buildContainer();
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final pauseFirstSave = sessionStore.pauseNextSave();
+          final firstLoginFuture = controller.login(
+            const LoginRequest.interactive(),
+          );
+          await flushMicrotasks();
+
+          final secondResult = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          expect(secondResult.isOk, isTrue);
+
+          // Pause the reconciliation save triggered when firstLogin unpauses.
+          final pauseRestoreSave = sessionStore.pauseNextSave();
+          pauseFirstSave.complete();
+          await flushMicrotasks();
+
+          // User logs out while reconciliation is restoring secondSession.
+          await controller.logout();
+          pauseRestoreSave.complete();
+          await firstLoginFuture;
+
+          expect(
+            container.read(authControllerProvider),
+            isA<Unauthenticated>(),
+          );
+          expect(sessionStore.stored, isNull);
+        },
+      );
+
+      test('a stale login superseded by initialize() finding an empty store '
+          'clears its stale write', () async {
+        final staleSession = _buildSession(clock: clock, sub: 'stale-user');
+        when(
+          () => backend.login(any()),
+        ).thenAnswer((_) async => Result.ok(staleSession));
+
+        final container = buildContainer();
+        final controller = container.read(authControllerProvider.notifier);
+        await controller.initialize();
+
+        final pauseCompleter = sessionStore.pauseNextSave();
+        final loginFuture = controller.login(const LoginRequest.interactive());
+        await flushMicrotasks();
+
+        // Re-initialize against empty storage while stale login's save is
+        // still paused -> settles on Unauthenticated.
+        await controller.initialize();
+        expect(container.read(authControllerProvider), isA<Unauthenticated>());
+
+        pauseCompleter.complete();
+        final loginResult = await loginFuture;
+
+        expect(loginResult.isOk, isFalse);
+        expect(container.read(authControllerProvider), isA<Unauthenticated>());
+        expect(sessionStore.stored, isNull);
+      });
+    });
+
+    group('storage failure handling', () {
+      test(
+        'login returns StorageFailure, logs error, and keeps prior state when '
+        'SessionStore.save fails',
+        () async {
+          final storage = _ScriptedSecureStorage()..failNextWrite = true;
+          final realStore = SessionStore(
+            storage: storage,
+            log: ConsoleLogger(clock: clock, sink: logLines.add),
+          );
+          final session = _buildSession(clock: clock);
+          when(
+            () => backend.login(any()),
+          ).thenAnswer((_) async => Result.ok(session));
+
+          final container = ProviderContainer(
+            overrides: [
+              authBackendProvider.overrideWithValue(backend),
+              clockProvider.overrideWithValue(clock),
+              sessionStoreProvider.overrideWithValue(realStore),
+              timerFactoryProvider.overrideWithValue(timerFactory.call),
+              loggerProvider.overrideWithValue(
+                ConsoleLogger(clock: clock, sink: logLines.add),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final events = <AuthEvent>[];
+          final sub = controller.events.listen(events.add);
+
+          final result = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          await flushMicrotasks();
+
+          expect(result.isOk, isFalse);
+          if (result case Err(:final failure)) {
+            expect(failure, isA<StorageFailure>());
+          }
+          expect(
+            container.read(authControllerProvider),
+            isA<Unauthenticated>(),
+          );
+          expect(logLines.any((l) => l.contains('"level":"error"')), isTrue);
+          expect(timerFactory.calls, isEmpty);
+          expect(events, isEmpty);
+          await sub.cancel();
+        },
+      );
+
+      test('re-login preserves existing Authenticated session when '
+          'SessionStore.save throws StorageFailure', () async {
+        final storage = _ScriptedSecureStorage();
+        final realStore = SessionStore(
+          storage: storage,
+          log: ConsoleLogger(clock: clock, sink: logLines.add),
+        );
+        final existing = _buildSession(clock: clock, sub: 'existing-user');
+        await realStore.save(existing);
+        storage.failNextWrite = true;
+
+        final replacement = _buildSession(clock: clock, sub: 'new-user');
+        when(
+          () => backend.login(any()),
+        ).thenAnswer((_) async => Result.ok(replacement));
+
+        final container = ProviderContainer(
+          overrides: [
+            authBackendProvider.overrideWithValue(backend),
+            clockProvider.overrideWithValue(clock),
+            sessionStoreProvider.overrideWithValue(realStore),
+            timerFactoryProvider.overrideWithValue(timerFactory.call),
+            loggerProvider.overrideWithValue(
+              ConsoleLogger(clock: clock, sink: logLines.add),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final controller = container.read(authControllerProvider.notifier);
+        await controller.initialize();
+
+        final result = await controller.login(const LoginRequest.interactive());
+
+        expect(result.isOk, isFalse);
+        if (result case Err(:final failure)) {
+          expect(failure, isA<StorageFailure>());
+        }
+        final state = container.read(authControllerProvider);
+        expect(state, isA<Authenticated>());
+        expect(
+          (state as Authenticated).session.accessToken,
+          existing.accessToken,
+        );
+      });
+
+      test('login superseded while SessionStore.save fails with StorageFailure '
+          'does not overwrite newer state', () async {
+        final storage = _ScriptedSecureStorage();
+        final realStore = SessionStore(
+          storage: storage,
+          log: ConsoleLogger(clock: clock, sink: logLines.add),
+        );
+        final session = _buildSession(clock: clock);
+        when(
+          () => backend.login(any()),
+        ).thenAnswer((_) async => Result.ok(session));
+
+        final container = ProviderContainer(
+          overrides: [
+            authBackendProvider.overrideWithValue(backend),
+            clockProvider.overrideWithValue(clock),
+            sessionStoreProvider.overrideWithValue(realStore),
+            timerFactoryProvider.overrideWithValue(timerFactory.call),
+            loggerProvider.overrideWithValue(
+              ConsoleLogger(clock: clock, sink: logLines.add),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final controller = container.read(authControllerProvider.notifier);
+        await controller.initialize();
+
+        final writeCompleter = Completer<void>();
+        storage
+          ..pendingWrite = writeCompleter
+          ..failNextWrite = true;
+
+        final loginFuture = controller.login(const LoginRequest.interactive());
+        await flushMicrotasks();
+
+        await controller.logout();
+        writeCompleter.complete();
+        final result = await loginFuture;
+
+        expect(result.isOk, isFalse);
+        if (result case Err(:final failure)) {
+          expect(failure, isA<StorageFailure>());
+        }
+        expect(container.read(authControllerProvider), isA<Unauthenticated>());
+      });
+
+      test(
+        'refresh logs error, transitions to Expired, emits unauthenticated, and '
+        'returns false cleanly when SessionStore.save throws StorageFailure',
+        () async {
+          final storage = _ScriptedSecureStorage();
+          final realStore = SessionStore(
+            storage: storage,
+            log: ConsoleLogger(clock: clock, sink: logLines.add),
+          );
+          final initial = _buildSession(
+            clock: clock,
+            expiresIn: const Duration(seconds: 120),
+          );
+          await realStore.save(initial);
+
+          final refreshed = _buildSession(
+            clock: clock,
+            expiresIn: const Duration(hours: 2),
+          );
+          when(
+            () => backend.refresh(any()),
+          ).thenAnswer((_) async => Result.ok(refreshed));
+
+          final container = ProviderContainer(
+            overrides: [
+              authBackendProvider.overrideWithValue(backend),
+              clockProvider.overrideWithValue(clock),
+              sessionStoreProvider.overrideWithValue(realStore),
+              timerFactoryProvider.overrideWithValue(timerFactory.call),
+              loggerProvider.overrideWithValue(
+                ConsoleLogger(clock: clock, sink: logLines.add),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final events = <AuthEvent>[];
+          final sub = controller.events.listen(events.add);
+
+          storage.failNextWrite = true;
+          // Trigger via scheduled timer to verify no unhandled future error.
+          await timerFactory.fireLast();
+          await flushMicrotasks();
+
+          expect(container.read(authControllerProvider), isA<Expired>());
+          expect(events, [AuthEvent.unauthenticated]);
+          expect(logLines.any((l) => l.contains('"level":"error"')), isTrue);
+          await sub.cancel();
+        },
+      );
+
+      test('initialize with expired session transitions to Expired when '
+          'SessionStore.save throws StorageFailure during refresh', () async {
+        final storage = _ScriptedSecureStorage();
+        final realStore = SessionStore(
+          storage: storage,
+          log: ConsoleLogger(clock: clock, sink: logLines.add),
+        );
+        final expired = _buildSession(
+          clock: clock,
+          expiresIn: const Duration(seconds: -30),
+        );
+        await realStore.save(expired);
+        storage.failNextWrite = true;
+
+        final refreshed = _buildSession(
+          clock: clock,
+          expiresIn: const Duration(hours: 2),
+        );
+        when(
+          () => backend.refresh(any()),
+        ).thenAnswer((_) async => Result.ok(refreshed));
+
+        final container = ProviderContainer(
+          overrides: [
+            authBackendProvider.overrideWithValue(backend),
+            clockProvider.overrideWithValue(clock),
+            sessionStoreProvider.overrideWithValue(realStore),
+            timerFactoryProvider.overrideWithValue(timerFactory.call),
+            loggerProvider.overrideWithValue(
+              ConsoleLogger(clock: clock, sink: logLines.add),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(authControllerProvider.notifier).initialize();
+
+        expect(container.read(authControllerProvider), isA<Expired>());
+        expect(logLines.any((l) => l.contains('"level":"error"')), isTrue);
+      });
+
+      test(
+        'refresh superseded while SessionStore.save fails with StorageFailure '
+        'does not expire newer Authenticated session',
+        () async {
+          final storage = _ScriptedSecureStorage();
+          final realStore = SessionStore(
+            storage: storage,
+            log: ConsoleLogger(clock: clock, sink: logLines.add),
+          );
+          final oldSession = _buildSession(clock: clock, sub: 'old-user');
+          await realStore.save(oldSession);
+
+          final refreshedOld = _buildSession(
+            clock: clock,
+            sub: 'old-user',
+            expiresIn: const Duration(hours: 2),
+          );
+          final newSession = _buildSession(clock: clock, sub: 'new-user');
+          when(
+            () => backend.refresh(any()),
+          ).thenAnswer((_) async => Result.ok(refreshedOld));
+          when(
+            () => backend.login(any()),
+          ).thenAnswer((_) async => Result.ok(newSession));
+
+          final container = ProviderContainer(
+            overrides: [
+              authBackendProvider.overrideWithValue(backend),
+              clockProvider.overrideWithValue(clock),
+              sessionStoreProvider.overrideWithValue(realStore),
+              timerFactoryProvider.overrideWithValue(timerFactory.call),
+              loggerProvider.overrideWithValue(
+                ConsoleLogger(clock: clock, sink: logLines.add),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final writeCompleter = Completer<void>();
+          storage
+            ..pendingWrite = writeCompleter
+            ..failNextWrite = true;
+
+          final refreshFuture = controller.refresh();
+          await flushMicrotasks();
+
+          final loginResult = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          expect(loginResult.isOk, isTrue);
+
+          writeCompleter.complete();
+          final refreshed = await refreshFuture;
+
+          expect(refreshed, isFalse);
+          final state = container.read(authControllerProvider);
+          expect(state, isA<Authenticated>());
+          expect(
+            (state as Authenticated).session.accessToken,
+            newSession.accessToken,
+          );
+        },
+      );
+
+      test(
+        'reconcile logs error if re-saving active session throws StorageFailure',
+        () async {
+          final storage = _ScriptedSecureStorage();
+          final realStore = SessionStore(
+            storage: storage,
+            log: ConsoleLogger(clock: clock, sink: logLines.add),
+          );
+          final firstSession = _buildSession(clock: clock, sub: 'first-user');
+          final secondSession = _buildSession(clock: clock, sub: 'second-user');
+          var loginCalls = 0;
+          when(() => backend.login(any())).thenAnswer((_) async {
+            loginCalls++;
+            return Result.ok(loginCalls == 1 ? firstSession : secondSession);
+          });
+
+          final container = ProviderContainer(
+            overrides: [
+              authBackendProvider.overrideWithValue(backend),
+              clockProvider.overrideWithValue(clock),
+              sessionStoreProvider.overrideWithValue(realStore),
+              timerFactoryProvider.overrideWithValue(timerFactory.call),
+              loggerProvider.overrideWithValue(
+                ConsoleLogger(clock: clock, sink: logLines.add),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          final controller = container.read(authControllerProvider.notifier);
+          await controller.initialize();
+
+          final writeCompleter = Completer<void>();
+          storage.pendingWrite = writeCompleter;
+          final firstLoginFuture = controller.login(
+            const LoginRequest.interactive(),
+          );
+          await flushMicrotasks();
+
+          final secondResult = await controller.login(
+            const LoginRequest.interactive(),
+          );
+          expect(secondResult.isOk, isTrue);
+
+          // Fail the reconciliation re-save that runs once firstLogin unpauses.
+          storage.failNextWrite = true;
+          writeCompleter.complete();
+          final firstResult = await firstLoginFuture;
+
+          expect(firstResult.isOk, isFalse);
+          expect(logLines.any((l) => l.contains('"level":"error"')), isTrue);
+          expect(container.read(authControllerProvider), isA<Authenticated>());
+        },
+      );
     });
   });
 }

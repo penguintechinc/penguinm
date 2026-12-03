@@ -1,5 +1,6 @@
 name: elder
 description: Elder mobile app
+version: 0.1.0+1
 publish_to: none
 resolution: workspace
 
@@ -8,12 +9,14 @@ environment:
   flutter: '>=3.44.8'
 
 dependencies:
+  crypto: 3.0.7
   flutter:
     sdk: flutter
 
   flutter_riverpod: 3.4.3
   go_router: 17.5.0
   http: 1.6.0
+  intl: 0.20.2
 
   penguin_app_shell:
     path: ../../shells/penguin_app_shell
@@ -33,14 +36,26 @@ dependencies:
     path: ../../packages/penguin_update
   penguin_ui:
     path: ../../packages/penguin_ui
+  penguin_ai:
+    path: ../../packages/penguin_ai
+  penguin_diagram_viewer:
+    path: ../../packages/penguin_diagram_viewer
   flutter_libs:
     path: ../../packages/flutter_libs
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
 
-  flutter_lints: 6.0.0
   mocktail: 1.0.5
+  penguin_lints:
+    path: ../../packages/penguin_lints
   penguin_testing:
     path: ../../packages/penguin_testing
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/elder-logo.png
