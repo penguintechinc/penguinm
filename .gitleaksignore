@@ -1,0 +1,13 @@
+# Fingerprints of gitleaks false positives already in history (cannot be rewritten).
+# Each is a fake fixture value used to test log/attribute sanitization, not a credential.
+# Add new entries only with a justification comment; never ignore a real secret.
+
+# Sanitizer test fixtures from the skeleton scaffold commit (764a0e09):
+# api-key literal in meter_test -> asserts telemetry attribute redaction
+764a0e09b470208d41c2177ac2fdd247db262608:packages/penguin_telemetry/test/meter_test.dart:generic-api-key:36
+# token literal in meter_test -> asserts gauge attribute redaction
+764a0e09b470208d41c2177ac2fdd247db262608:packages/penguin_telemetry/test/meter_test.dart:generic-api-key:126
+# auth_token literal in log_sanitizer_test -> asserts LogSanitizer.scrubText masking
+764a0e09b470208d41c2177ac2fdd247db262608:packages/penguin_core/test/log_sanitizer_test.dart:generic-api-key:104
+# authToken literal in span_test -> asserts span attribute redaction
+764a0e09b470208d41c2177ac2fdd247db262608:packages/penguin_telemetry/test/span_test.dart:generic-api-key:53
