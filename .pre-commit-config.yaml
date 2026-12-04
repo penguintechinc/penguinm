@@ -66,7 +66,7 @@ repos:
           d=$(dirname "$f"); while [ "$d" != "." ] && [ ! -f "$d/pubspec.yaml" ]; do
           d=$(dirname "$d"); done; if [ -f "$d/pubspec.yaml" ]; then case " $dirs " in
           *" $d "*) ;; *) dirs="$dirs $d";; esac; fi; done; for d in $dirs; do
-          echo "flutter analyze: $d"; (cd "$d" && flutter analyze --fatal-infos); done' --
+          echo "flutter analyze: $d"; (cd "$d" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX flutter analyze --fatal-infos); done' --
         language: system
         files: \.dart$
         exclude: ^\.dart_tool/

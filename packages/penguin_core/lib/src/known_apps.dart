@@ -29,11 +29,11 @@ class KnownApp {
   final String family;
 }
 
-/// The complete, fixed roster of fourteen penguinm apps (design spec
+/// The complete, fixed roster of fifteen penguinm apps (design spec
 /// §1.1) — the single source of truth for ids, product keys, and Android
 /// application ids referenced by manifests and sibling-app entries.
 class KnownApps {
-  /// All fourteen roster apps, in design spec table order.
+  /// All fifteen roster apps, in design spec table order.
   static const List<KnownApp> all = [
     KnownApp(
       id: 'gazer',
@@ -53,6 +53,13 @@ class KnownApps {
       id: 'ruffled',
       displayName: 'Ruffled',
       applicationId: 'io.penguintech.ruffled',
+      productKey: 'waddlebot',
+      family: 'Waddles',
+    ),
+    KnownApp(
+      id: 'waddlebot',
+      displayName: 'WaddleBot',
+      applicationId: 'io.penguintech.waddlebot',
       productKey: 'waddlebot',
       family: 'Waddles',
     ),
