@@ -1,9 +1,9 @@
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/offline.dart';
 
 import 'models/json_parsers.dart';
 import 'models/models.dart';

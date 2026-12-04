@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/contracts.dart';
 
 import '../data/profile_repository.dart';
 import '../domain/user.dart';

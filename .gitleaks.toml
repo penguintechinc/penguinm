@@ -13,9 +13,9 @@ useDefault = true
 description = "Fake tokens in secret-redaction test fixtures (telemetry meter/span, log sanitizer)"
 condition = "AND"
 paths = [
-  '''packages/penguin_telemetry/test/meter_test\.dart$''',
-  '''packages/penguin_telemetry/test/span_test\.dart$''',
-  '''packages/penguin_core/test/log_sanitizer_test\.dart$''',
+  '''packages/penguin_core/test/telemetry/meter_test\.dart$''',
+  '''packages/penguin_core/test/telemetry/span_test\.dart$''',
+  '''packages/penguin_core/test/contracts/log_sanitizer_test\.dart$''',
 ]
 regexes = [
   '''abcd12345678''',

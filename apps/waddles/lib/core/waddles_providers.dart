@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 import 'models/models.dart';
 import 'waddles_repository.dart';
 

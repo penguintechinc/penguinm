@@ -22,26 +22,10 @@ dependencies:
     path: ../../shells/penguin_app_shell
   penguin_core:
     path: ../../packages/penguin_core
-  penguin_telemetry:
-    path: ../../packages/penguin_telemetry
-  penguin_api:
-    path: ../../packages/penguin_api
-  penguin_auth:
-    path: ../../packages/penguin_auth
-  penguin_flags:
-    path: ../../packages/penguin_flags
-  penguin_offline:
-    path: ../../packages/penguin_offline
-  penguin_update:
-    path: ../../packages/penguin_update
-  penguin_ui:
-    path: ../../packages/penguin_ui
   penguin_ai:
     path: ../../packages/penguin_ai
   penguin_diagram_viewer:
     path: ../../packages/penguin_diagram_viewer
-  flutter_libs:
-    path: ../../packages/flutter_libs
 
 dev_dependencies:
   flutter_test:

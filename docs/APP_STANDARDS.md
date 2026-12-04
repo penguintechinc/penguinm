@@ -266,7 +266,7 @@ See `docs/OFFLINE.md` for patterns, caching, sync queue, dead-letter handling.
 - If update available: show prompt with "Update" (opens store) or "Later" (dismiss)
 - If update required (server version > client's minimum version): non-dismissible dialog
 
-See `packages/penguin_update/` for implementation.
+See `packages/penguin_core/` for implementation.
 
 ## Code Organization
 

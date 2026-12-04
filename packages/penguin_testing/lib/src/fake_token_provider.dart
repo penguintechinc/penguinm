@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 /// Scripted [TokenProvider] fake: [accessToken] returns a settable token
 /// and [refresh] succeeds or fails as configured, recording every call and

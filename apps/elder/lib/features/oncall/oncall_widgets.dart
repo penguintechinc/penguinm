@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_libs/flutter_libs.dart';
+import 'package:penguin_core/widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 /// Shared date/time formatting and status badge widgets for Elder On-Call
 /// dashboard and rotation detail screens.

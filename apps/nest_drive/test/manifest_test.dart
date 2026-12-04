@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_auth/penguin_auth.dart';
+import 'package:penguin_core/auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:nest_drive/features/home/home_module.dart';
 import 'package:nest_drive/manifest.dart';

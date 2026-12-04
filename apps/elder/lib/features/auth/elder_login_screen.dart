@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_libs/flutter_libs.dart';
+import 'package:penguin_core/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_auth/penguin_auth.dart';
+import 'package:penguin_core/auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 
 import '../../core/elder_providers.dart';

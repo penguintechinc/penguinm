@@ -13,8 +13,6 @@ dependencies:
     sdk: flutter
   penguin_core:
     path: ../penguin_core
-  penguin_ui:
-    path: ../penguin_ui
 
 dev_dependencies:
   flutter_test:

@@ -1,4 +1,4 @@
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 
 /// Shared JSON decoding and type-validation helpers for Elder API models
 /// and repositories, enforcing strict nullability, integer, float, boolean,

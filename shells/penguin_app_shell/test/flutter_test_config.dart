@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// This loads Roboto and MaterialIcons from the Flutter SDK's cache,
 /// enabling proper font rendering in goldens on Linux. Goldens are
-/// Linux-rendered. Mirrors `packages/penguin_ui/test/flutter_test_config.dart`.
+/// Linux-rendered. Mirrors `packages/penguin_core/test/ui/flutter_test_config.dart`.
 Future<void> testExecutable(Future<void> Function() testMain) async {
   // Resolve Flutter SDK root by walking up from flutter_tester binary.
   String? flutterSdkRoot;

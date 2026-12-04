@@ -1,4 +1,4 @@
-import 'package:penguin_update/penguin_update.dart';
+import 'package:penguin_core/update.dart';
 
 /// Scripted stand-in for `penguin_update`'s [UpdateChecker].
 ///

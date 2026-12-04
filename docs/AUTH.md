@@ -291,7 +291,7 @@ final token = await ref.read(authControllerProvider.select((s) =>
 ));
 ```
 
-See `packages/penguin_auth/` for full implementation.
+See `packages/penguin_core/` for full implementation.
 
 ## Tokens in Logs
 

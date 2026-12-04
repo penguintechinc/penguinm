@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 import 'package:penguincloud/features/profile/data/profile_repository.dart';
 import 'package:penguincloud/features/profile/presentation/profile_providers.dart';

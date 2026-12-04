@@ -6,7 +6,7 @@ import 'package:elder/features/tickets/tickets_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/offline.dart';
 
 import '../../fixtures/elder_fixtures.dart';
 import 'tickets_test_harness.dart';

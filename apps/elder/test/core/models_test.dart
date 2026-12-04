@@ -2,7 +2,7 @@ import 'package:elder/core/models/json_parsers.dart';
 import 'package:elder/core/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_ai/penguin_ai.dart';
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 
 import '../fixtures/elder_fixtures.dart';
 

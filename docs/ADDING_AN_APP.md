@@ -43,9 +43,9 @@ dependencies:
   penguin_core:
     path: ../../packages/penguin_core
   penguin_ui:
-    path: ../../packages/penguin_ui
+    path: ../../packages/penguin_core
   penguin_auth:
-    path: ../../packages/penguin_auth
+    path: ../../packages/penguin_core
   # ... other packages from Appendix A
 
 dev_dependencies:
@@ -75,7 +75,7 @@ void main() {
 ```dart
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 import 'features/springboard/springboard_module.dart';
 import 'features/profile/profile_module.dart';
 
@@ -159,7 +159,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 class SpringboardModule extends FeatureModule {
   @override

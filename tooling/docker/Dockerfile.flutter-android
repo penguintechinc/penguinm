@@ -37,12 +37,12 @@ ARG NDK_VERSION
 # - libglu1-mesa: OpenGL utilities
 # libglu1-mesa: NOT in Flutter's documented Linux prerequisites, but flutter_tester (flutter test) loads libGLU at runtime (flutter/flutter#17297) — kept for tests, not a desktop toolchain.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    openjdk-17-jdk-headless=17.0.20.1+1-1~deb12u1 \
+    openjdk-17-jdk-headless=17.0.21.1+2-1~deb12u1 \
     git=1:2.39.5-0+deb12u3 \
     curl=7.88.1-10+deb12u15 \
     unzip=6.0-28+deb12u1 \
-    xz-utils=5.4.1-1+deb12u1 \
-    ca-certificates=20250419~deb12u1 \
+    xz-utils=5.4.1-1+deb12u2 \
+    ca-certificates=20250419~deb12u2 \
     clang=1:14.0-55.7~deb12u1 \
     cmake=3.25.1-1 \
     ninja-build=1.11.1-2~deb12u1 \
@@ -143,7 +143,8 @@ RUN mkdir -p /opt/pub-cache && \
 
 # ## Set HOME, pub cache, and working directory
 ENV HOME=/home/appuser \
-    PUB_CACHE=/opt/pub-cache
+    PUB_CACHE=/opt/pub-cache \
+    PATH=/opt/pub-cache/bin:$PATH
 WORKDIR /work
 
 # Ensure /work is group-writable for group 0
@@ -156,48 +157,3 @@ USER 1000:0
 
 # No health check needed for build toolchain
 HEALTHCHECK NONE
-
-## Stage: deps
-## Demonstrates dependency installation in a Flutter workspace
-FROM toolchain AS deps
-
-## Copy workspace files and analysis configuration
-COPY --chown=1000:0 pubspec.yaml pubspec.lock analysis_options.yaml ./
-COPY --chown=1000:0 packages ./packages
-COPY --chown=1000:0 shells ./shells
-COPY --chown=1000:0 apps ./apps
-COPY --chown=1000:0 tooling/otlp_sink ./tooling/otlp_sink
-COPY --chown=1000:0 platform ./platform
-
-## Bootstrap melos workspace
-RUN dart pub global activate melos 8.7.0 && flutter pub get && dart pub global run melos bootstrap
-
-## Stage: analyze
-## Demonstrates Flutter static analysis and formatting
-FROM deps AS analyze
-
-## Run Flutter analyzer and check formatting
-RUN flutter analyze --fatal-infos && \
-    dart format --set-exit-if-changed .
-
-## Stage: test
-## Demonstrates test execution and proof-of-concept build
-FROM analyze AS test
-
-## Run test suite
-RUN dart pub global run melos run test
-
-## Stage: build
-## Builds APK for demonstration
-FROM test AS build
-
-## Build debug APK for penguin_reference
-WORKDIR /work/apps/penguin_reference
-RUN flutter build apk --debug --flavor dev --dart-define-from-file=env/dev.json
-
-## Stage: output
-## Final output stage with build artifacts (demonstration)
-FROM scratch AS output
-
-## Copy built artifacts
-COPY --from=build /work/apps/penguin_reference/build/app/outputs/flutter-apk/app-dev-debug.apk /artifacts/penguin_reference.apk

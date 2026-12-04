@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/offline.dart';
 
 /// Settable [ConnectivityMonitor] fake: [setStatus] drives [current]/
 /// [status] directly instead of a real `connectivity_plus` platform

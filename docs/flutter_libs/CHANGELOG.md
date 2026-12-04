@@ -9,4 +9,4 @@
 - `SidebarMenu` — collapsible navigation sidebar with role-based item filtering and Elder dark theme
 - `ConsoleVersion` — version logging widget using `debugPrint`
 - Elder theme system: `ElderThemeData`, `FormColorConfig`, `LoginColorConfig`, `SidebarColorConfig`
-- Originally published from `penguin-libs` as a git dependency (not on pub.dev); migrated into the `penguinm` pub workspace as `packages/flutter_libs`, consumed via a workspace path dependency
+- Originally published from `penguin-libs` as a git dependency (not on pub.dev); migrated into the `penguinm` pub workspace as `packages/penguin_core`, consumed via a workspace path dependency

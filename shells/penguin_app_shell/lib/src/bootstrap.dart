@@ -1,20 +1,22 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kReleaseMode, visibleForTesting;
 import 'package:flutter_riverpod/misc.dart' show Override;
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_flags/penguin_flags.dart';
-import 'package:penguin_offline/penguin_offline.dart'
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/flags.dart';
+import 'package:penguin_core/offline.dart'
     show
         ConnectivityMonitor,
         OfflineDatabase,
         connectivityMonitorProvider,
         offlineDatabaseProvider,
         openAppDatabase;
-import 'package:penguin_rasp/penguin_rasp.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/rasp.dart';
+import 'package:penguin_core/telemetry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_manifest.dart';
@@ -102,6 +104,10 @@ class ShellServices {
     this.flagCache,
     this.raspEngine,
     this.onRaspBlock,
+    this.raspIsIos,
+    this.raspIsRelease,
+    this.raspAndroidSdkDetector,
+    this.raspIosVersionDetector,
     this.offlineDatabase,
     this.keyValueStore,
   });
@@ -152,6 +158,21 @@ class ShellServices {
   /// `raspTerminate` must never actually run under `flutter_test` (it hard
   /// exits the process). Null means: use `raspTerminate`.
   final void Function()? onRaspBlock;
+
+  /// Test seam: overrides the detected iOS platform for RASP config
+  /// validation. Null means the real platform.
+  final bool? raspIsIos;
+
+  /// Test seam: overrides release mode for RASP (enforcement + iOS config
+  /// validation). Null means the real build mode.
+  final bool? raspIsRelease;
+
+  /// Test seam replacing `detectAndroidSdk` (device_info platform channel,
+  /// which hangs under `testWidgets`). Null means real detection.
+  final Future<int?> Function()? raspAndroidSdkDetector;
+
+  /// Test seam replacing `detectIosVersion`; null means real detection.
+  final Future<String?> Function()? raspIosVersionDetector;
 
   /// Replaces the persistent `openAppDatabase` [OfflineDatabase]
   /// Bootstrap would otherwise open from `path_provider`. Inject
@@ -384,41 +405,70 @@ class Bootstrap {
       return featureFlags;
     });
 
-    // 5. RASP (runtime application self-protection) — gated by both the
-    //    per-app policy and the `${productKey}.rasp` feature flag (default
-    //    OFF), so it is a runtime kill-switch as well as a build toggle.
-    //    Engine start/detection failures never escape this phase: recorded
-    //    as a `BootstrapWarning('rasp', e)` and logged, matching every
-    //    other phase's contract.
+    // 5. RASP — always-on: starts unless the per-app policy is disabled or
+    //    the opt-out `${productKey}.disable-rasp` flag is ON (unseen/OFF ⇒
+    //    RASP runs, so an unreachable flag server never strips protection).
+    //    iOS release without bundle IDs throws [RaspConfigError] (app does
+    //    not start); every other failure is a `BootstrapWarning('rasp', e)`.
     RaspEngine? raspEngine;
+    RaspConfigError? raspConfigError;
     try {
-      if (manifest.raspPolicy.enabled &&
-          featureFlags.isEnabled('${config.productKey}.rasp')) {
-        final engine = services.raspEngine ?? FreeraspEngine();
-        final guard = RaspGuard(
-          engine: engine,
-          config: RaspConfig(
+      if (manifest.raspPolicy.enabled) {
+        if (featureFlags.isEnabled('${config.productKey}.disable-rasp')) {
+          logger.warn(
+            'RASP disabled by ${config.productKey}.disable-rasp kill switch',
+          );
+          metrics.counter('rasp.disabled', 1);
+        } else {
+          final isRelease = services.raspIsRelease ?? kReleaseMode;
+          final raspConfig = RaspConfig(
             packageName: manifest.applicationId,
-            isProd: kReleaseMode,
+            isProd: isRelease,
             minAndroidSdk: manifest.raspPolicy.minAndroidSdk,
             minIosVersion: manifest.raspPolicy.minIosVersion,
-          ),
-          metrics: metrics,
-          logger: logger,
-          policy: manifest.raspPolicy,
-          enforce: raspEnforcementEnabled,
-          onBlock: services.onRaspBlock ?? raspTerminate,
-          currentAndroidSdk: await detectAndroidSdk(),
-          currentIosVersion: await detectIosVersion(),
-        );
-        await guard.start();
-        raspEngine = engine;
-        // Retained for the app's lifetime so the guard's stream
-        // subscription (and thus detection) is not garbage-collected once
-        // `Bootstrap.run` returns — nothing else in Bootstrap's return
-        // value (`BootstrapResult`) holds a reference to it.
-        _activeRaspGuard = guard;
+          );
+          final androidOnly = validateRaspConfig(
+            raspConfig,
+            isIos:
+                services.raspIsIos ??
+                defaultTargetPlatform == TargetPlatform.iOS,
+            isRelease: isRelease,
+          );
+          if (androidOnly) {
+            logger.warn(
+              'RASP iOS bundle IDs empty in debug build; '
+              'starting android-only config',
+            );
+          }
+          final engine = services.raspEngine ?? FreeraspEngine();
+          final guard = RaspGuard(
+            engine: engine,
+            config: raspConfig,
+            metrics: metrics,
+            logger: logger,
+            policy: manifest.raspPolicy,
+            enforce: services.raspIsRelease ?? raspEnforcementEnabled,
+            onBlock: services.onRaspBlock ?? raspTerminate,
+            currentAndroidSdk:
+                await (services.raspAndroidSdkDetector ?? detectAndroidSdk)(),
+            currentIosVersion:
+                await (services.raspIosVersionDetector ?? detectIosVersion)(),
+          );
+          await guard.start();
+          raspEngine = engine;
+          // Retained for the app's lifetime so the guard's stream
+          // subscription (and thus detection) is not garbage-collected once
+          // `Bootstrap.run` returns.
+          _activeRaspGuard = guard;
+        }
       }
+    } on RaspConfigError catch (e, st) {
+      logger.error(
+        'RASP misconfigured; refusing to start',
+        error: e,
+        stackTrace: st,
+      );
+      raspConfigError = e;
     } catch (e, st) {
       warnings.add(BootstrapWarning('rasp', e));
       logger.log(
@@ -428,6 +478,10 @@ class Bootstrap {
         error: e,
         stackTrace: st,
       );
+    }
+    if (raspConfigError != null) {
+      await telemetry.flush();
+      throw raspConfigError;
     }
 
     // 6. Auth backend — sync, plain-object construction; wrapped anyway so

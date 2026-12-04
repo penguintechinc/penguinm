@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'oncall_test_harness.dart';
 

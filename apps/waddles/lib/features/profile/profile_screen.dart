@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 import '../../core/models/models.dart';
 import '../../core/waddles_providers.dart';
 

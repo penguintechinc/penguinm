@@ -1,9 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'feature_module.dart';
 import 'sibling_apps.dart';
@@ -96,8 +96,8 @@ class AppManifest {
   final String? applicationId;
 
   /// RASP (runtime application self-protection) policy for this app;
-  /// disabled by default (non-breaking) — see `docs/RASP.md`. Only takes
-  /// effect once `${productKey}.rasp` is also enabled via feature flags.
+  /// always-on by default — see `docs/RASP.md`. Runtime opt-out via the
+  /// `${productKey}.disable-rasp` kill-switch flag.
   final RaspPolicy raspPolicy;
 
   /// Optional named server URL presets (e.g. Global, EU, Beta, Alpha)

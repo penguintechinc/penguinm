@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 import 'package:penguincloud/features/springboard/domain/springboard_item.dart';
 import 'package:penguincloud/features/springboard/presentation/springboard_tile.dart';
 

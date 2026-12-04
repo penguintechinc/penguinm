@@ -5,9 +5,9 @@ import 'package:elder/core/elder_repositories.dart';
 import 'package:elder/core/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/offline.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 import '../fixtures/elder_fixtures.dart';

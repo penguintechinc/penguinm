@@ -141,10 +141,17 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 echo "build-android.sh: building apps/$APP ($FLAVOR, $FORMAT) inside $IMAGE"
+# Forward only the signing secrets that are set (names only - values never hit argv);
+# PENGUIN_ANDROID_KEYSTORE_PATH must be a path visible inside the container (under /work).
+ENV_ARGS=()
+for v in PENGUIN_ANDROID_KEYSTORE_PATH PENGUIN_ANDROID_KEYSTORE_PASSWORD PENGUIN_ANDROID_KEY_ALIAS PENGUIN_ANDROID_KEY_PASSWORD; do
+  if [ -n "${!v:-}" ]; then ENV_ARGS+=(-e "$v"); fi
+done
 docker run --rm \
   -u "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e JAVA_TOOL_OPTIONS="-Duser.home=/tmp" \
+  ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
   -v "$PWD":/work \
   -w "/work/apps/$APP" \
   "$IMAGE" bash -c "$BUILD_CMD"

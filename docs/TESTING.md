@@ -55,7 +55,7 @@ make smoke-test       # bootstrap + analyze + reference tests + telemetry + pins
 ```dart
 // test/domain/auth/jwt_claims_test.dart
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_auth/penguin_auth.dart';
+import 'package:penguin_core/auth.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 void main() {
@@ -117,7 +117,7 @@ void main() {
 ```dart
 // test/goldens/responsive_scaffold_golden_test.dart
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 void main() {

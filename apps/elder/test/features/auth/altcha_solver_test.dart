@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:elder/features/auth/altcha_solver.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 String _sha256Hex(String input) =>
     sha256.convert(utf8.encode(input)).toString();

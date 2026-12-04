@@ -56,22 +56,18 @@ repos:
         name: dart format --set-exit-if-changed (staged .dart files)
         entry: dart format --set-exit-if-changed
         language: system
-        require_serial: true
         files: \.dart$
-        exclude: ^(\.dart_tool/|templates/[^/]+/__brick__/)
+        exclude: ^\.dart_tool/
 
       - id: flutter-analyze
-        name: flutter analyze --fatal-infos (packages affected by staged .dart files)
-        entry: >-
-          bash -c 'set -euo pipefail; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; dirs=""; for f in "$@"; do
-          d=$(dirname "$f"); while [ "$d" != "." ] && [ ! -f "$d/pubspec.yaml" ]; do
-          d=$(dirname "$d"); done; if [ -f "$d/pubspec.yaml" ]; then case " $dirs " in
-          *" $d "*) ;; *) dirs="$dirs $d";; esac; fi; done; for d in $dirs; do
-          echo "flutter analyze: $d"; (cd "$d" && flutter analyze --fatal-infos); done' --
+        name: flutter analyze --fatal-infos (toolchain image; packages affected by staged .dart files)
+        entry: tooling/scripts/flutter-analyze.sh
         language: system
+        # one container run: parallel batches race on the shared bind-mounted .dart_tool
         require_serial: true
         files: \.dart$
-        exclude: ^(\.dart_tool/|templates/[^/]+/__brick__/)
+        # brick templates hold mustache placeholders, not analyzable pubspecs (covered by the new-app probe)
+        exclude: ^\.dart_tool/|^templates/[^/]+/__brick__/
 
       - id: zizmor
         name: zizmor .github/workflows

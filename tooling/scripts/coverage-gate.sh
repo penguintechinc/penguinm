@@ -11,7 +11,7 @@
 #
 # Packages are discovered by globbing packages/* shells/* apps/*
 # platform/android/plugins/* tooling/otlp_sink under ROOT_DIR (melos is not
-# required). packages/flutter_libs/example is always excluded. A package
+# required). packages/penguin_core/example is always excluded. A package
 # with no lib/**/*.dart is skipped (printed, not failed).
 #
 # Fails when any counted package is below the threshold, any counted package
@@ -56,8 +56,8 @@ if [ -z "$ROOT_DIR" ]; then
 fi
 cd "$ROOT_DIR"
 
-# packages/flutter_libs/example is a nested workspace member (its own
-# pubspec.yaml under packages/flutter_libs/example/), not a top-level
+# packages/penguin_core/example is a nested workspace member (its own
+# pubspec.yaml under packages/penguin_core/example/), not a top-level
 # packages/* entry — the one-level glob below never yields it as a
 # candidate, so it is excluded from the coverage gate with no special-casing
 # needed here.

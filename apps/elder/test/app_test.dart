@@ -9,21 +9,21 @@ import 'package:elder/features/tickets/tickets_list_screen.dart';
 import 'package:elder/main.dart';
 import 'package:elder/manifest.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_libs/flutter_libs.dart' show ConsoleVersion;
+import 'package:penguin_core/widgets.dart' show ConsoleVersion;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override, ProviderException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_app_shell/testing.dart';
-import 'package:penguin_auth/penguin_auth.dart';
+import 'package:penguin_core/auth.dart';
 import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_flags/penguin_flags.dart';
-import 'package:penguin_offline/penguin_offline.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/flags.dart';
+import 'package:penguin_core/offline.dart';
+import 'package:penguin_core/telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_update/penguin_update.dart';
+import 'package:penguin_core/update.dart';
 
 import 'fixtures/elder_fixtures.dart';
 

@@ -9,10 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:penguin_auth/penguin_auth.dart';
+import 'package:penguin_core/auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 String _buildJwt(DateTime exp) {
   const header = 'eyJhbGciOiJIUzI1NiJ9';

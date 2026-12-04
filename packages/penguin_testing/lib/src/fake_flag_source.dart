@@ -1,5 +1,5 @@
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_flags/penguin_flags.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/flags.dart';
 
 /// Scripted [FlagSource] fake: [fetch] returns a settable [Result] instead
 /// of calling PostHog, recording every `distinctId`/`properties` pair it

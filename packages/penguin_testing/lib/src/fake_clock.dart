@@ -1,4 +1,4 @@
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 /// Deterministic [Clock] fake: [now] returns a settable/advanceable value
 /// instead of the real wall clock, so time-dependent behaviour (token

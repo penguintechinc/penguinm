@@ -1,4 +1,4 @@
-import 'package:penguin_flags/penguin_flags.dart';
+import 'package:penguin_core/flags.dart';
 
 /// In-memory [FlagCache] fake: [load]/[save] read and write a field instead
 /// of `SharedPreferences`. Extends the real (concrete) [FlagCache] —

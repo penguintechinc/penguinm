@@ -1,19 +1,20 @@
-/// AppConfig, Result/Failure, PenguinLogger and the cross-cutting provider
-/// interfaces (TokenProvider, MetricsSink, TraceSink, RaspEngine) every other
-/// package builds on.
+/// The single penguinm core package: contracts, API client, auth, feature
+/// flags, offline sync, RASP, telemetry, UI/widgets and update checks.
+///
+/// Import this barrel for everything, or one area library
+/// (`package:penguin_core/<area>.dart`) to keep dependencies narrow.
 library;
 
-export 'src/app_config.dart';
-export 'src/app_config_controller.dart';
-export 'src/clock.dart';
-export 'src/console_logger.dart';
-export 'src/environment.dart';
-export 'src/failure.dart';
-export 'src/known_apps.dart';
-export 'src/log_sanitizer.dart';
-export 'src/logger.dart';
-export 'src/providers.dart';
-export 'src/rasp_engine.dart';
-export 'src/result.dart';
-export 'src/sinks.dart';
-export 'src/token_provider.dart';
+export 'api.dart';
+export 'auth.dart';
+export 'contracts.dart';
+export 'flags.dart';
+export 'offline.dart';
+export 'rasp.dart';
+export 'state.dart';
+export 'telemetry.dart';
+export 'ui.dart';
+// `Unknown` is exported by both auth (AuthState) and update (UpdateStatus);
+// the barrel keeps the auth one. Import `update.dart` for UpdateStatus's `Unknown`.
+export 'update.dart' hide Unknown;
+export 'widgets.dart';

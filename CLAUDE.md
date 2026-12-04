@@ -106,16 +106,8 @@ penguinm/
 ├── shells/
 │   └── penguin_app_shell/       runPenguinApp(AppManifest) — bootstrap + router + chrome
 ├── packages/
-│   ├── flutter_libs/            migrated: theme, LoginPageBuilder, OAuth/SAML utils, TokenStorage, forms, sidebar, ConsoleVersion
 │   ├── penguin_lints/           shared analysis_options
-│   ├── penguin_core/            AppConfig, Result/Failure, PenguinLogger, LogSanitizer, Clock
-│   ├── penguin_api/             PenguinApiClient + middleware (auth/trace/retry/log), RetryPolicy
-│   ├── penguin_auth/            AuthController, Session, JwtClaims, OIDC + password backends, SessionStore
-│   ├── penguin_telemetry/       OTel logs/metrics/traces, OTLP/HTTP exporter
-│   ├── penguin_flags/           FeatureFlags: PostHog + license tier, cache, FeatureGate widget
-│   ├── penguin_offline/         ConnectivityMonitor, OfflineStore (SQLite), SyncQueue
-│   ├── penguin_update/          UpdateChecker, UpdatePrompt
-│   ├── penguin_ui/              PenguinTheme, FormFactor, ResponsiveScaffold, AdaptiveLayout, ErrorView
+│   ├── penguin_core/            the one core package: lib/src/<area>/ for contracts, state, api, auth, flags, offline, rasp, telemetry, ui, update, widgets (+ example/)
 │   └── penguin_testing/         fakes for every interface, pump helpers, golden helper, OTLP sink client
 ├── platform/
 │   ├── android/
@@ -131,7 +123,7 @@ penguinm/
 │   └── scripts/                 install-pre-commit.sh check-pins.sh coverage-gate.sh etc.
 └── docs/
     ├── ARCHITECTURE.md APP_STANDARDS.md ADDING_AN_APP.md AUTH.md NATIVE_MODULES.md OFFLINE.md RELEASE.md TESTING.md
-    ├── flutter_libs/            API.md README.md CHANGELOG.md (moved from penguin-libs)
+    ├── flutter_libs/            API.md README.md CHANGELOG.md (widgets-area docs, moved from penguin-libs)
     └── superpowers/
 ```
 

@@ -241,4 +241,4 @@ testWidgets('shows cached data while offline', (tester) async {
 | Dead-letter never surfaces | Retry loop catching 4xx | Verify `SyncQueue.deadLetters` stream is wired to UI |
 | "Last synced" chip shows wrong age | Clock not injected | Pass `Clock` to `StaleDataChip` or use `SystemClock` default |
 
-See `packages/penguin_offline/` for full API and `packages/penguin_testing/` for fakes.
+See `packages/penguin_core/` for full API and `packages/penguin_testing/` for fakes.

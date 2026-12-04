@@ -28,7 +28,7 @@ docker build --target toolchain \
   .
 ```
 
-This builds **only** the toolchain stage containing all build tools. Subsequent stages (deps, analyze, test, build) are used internally in CI and are optional for local development.
+The Dockerfile has a single `toolchain` stage (all build tools); `make docker-build` runs exactly this command. Analyze/test/build run by `docker run` against this image (see `tooling/scripts/`).
 
 Expected build time: ~80 minutes cold (measured 2026-09-14: 4921 s, dominated by Android SDK/NDK downloads and Flutter precache); ~3 minutes when only the late user/permission layers change (cache hit on everything before them).
 
@@ -106,7 +106,7 @@ The toolchain respects standard Flutter/Android environment variables:
 - **Base image**: Debian Bookworm Slim (minimal attack surface)
 - **Non-root runtime**: `USER 1000:0` (`appuser`, primary group 0) — process runs as non-root
 - **No health check**: Toolchain image is not a runtime service
-- **Multi-stage build**: Only the `toolchain` stage is published; intermediate stages validate correctness
+- **Single toolchain stage**: published to ghcr.io; workspace commands run by bind-mounting the repo, never baked into the image
 - **Pinned versions**: Every dependency pinned to exact version (apt packages, Flutter revision, Android SDK packages)
 - **No secrets**: Image contains no API keys, credentials, or sensitive configuration
 

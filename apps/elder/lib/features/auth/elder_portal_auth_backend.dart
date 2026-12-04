@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
 
 import 'altcha_solver.dart';
 

@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/telemetry.dart';
 
 /// The app's `GoRouter` instance, built from the enabled feature modules.
 /// `PenguinApp` overrides this in a nested `ProviderScope` bound to its own

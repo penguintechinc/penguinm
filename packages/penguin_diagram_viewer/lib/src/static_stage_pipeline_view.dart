@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'models.dart';
 
