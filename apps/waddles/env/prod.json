@@ -1,9 +1,7 @@
 {
   "PENGUIN_ENV": "prod",
-  "API_BASE_URL": "https://api.waddles.app",
-  "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.penguintech.cloud:4318",
-  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
-  "POSTHOG_HOST": "https://posthog.penguintech.cloud",
+  "API_BASE_URL": "https://app.waddles.app",
+  "POSTHOG_HOST": "https://license.penguintech.io",
   "POSTHOG_PROJECT_KEY": "phc_prod",
   "LICENSE_SERVER_URL": "https://license.penguintech.io",
   "OAUTH_CLIENT_ID": "io.penguintech.waddles",

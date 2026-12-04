@@ -18,23 +18,10 @@ import 'package:penguin_telemetry/penguin_telemetry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_manifest.dart';
+import 'providers.dart';
 import 'bootstrap_result.dart';
 import 'override_utils.dart';
 import 'rasp_terminate.dart';
-
-/// A [FlagSource] used when no PostHog host/project key is configured;
-/// `FeatureFlags` never calls it in that case (see its `_refreshInternal`
-/// guard), but a real, harmless implementation is safer than a stub that
-/// throws if that guard ever changes.
-class _NoPostHogFlagSource implements FlagSource {
-  const _NoPostHogFlagSource();
-
-  @override
-  Future<Result<Map<String, Object?>>> fetch({
-    required String distinctId,
-    Map<String, String> properties = const {},
-  }) async => const Result.ok(<String, Object?>{});
-}
 
 /// Last-resort [AuthBackend] used only when constructing the real hosted
 /// or password backend itself threw (never expected in practice, since
@@ -234,9 +221,9 @@ class Bootstrap {
     var config = manifest.config;
     final bootLogger = ConsoleLogger();
 
-    // 1. Telemetry — logger/metrics/traces are always derived from
-    //    whichever Telemetry instance results, so every signal shares one
-    //    pipeline.
+    // 1. Telemetry — resolve OTLP endpoint from penguintech.io TXT record
+    //    by default; if no record exists, telemetry uses NoopExporter and
+    //    sends nothing. Logger/metrics/traces always share one pipeline.
     Telemetry telemetry;
     final injectedExporter = services.telemetryExporter;
     if (injectedExporter != null) {
@@ -246,10 +233,30 @@ class Bootstrap {
       );
     } else {
       try {
-        _assertValidOtlpEndpoint(config.otlpEndpoint);
-        telemetry = await Telemetry.start(
-          TelemetryConfig.fromAppConfig(config),
-        );
+        if (config.otlpEndpoint != null) {
+          _assertValidOtlpEndpoint(config.otlpEndpoint);
+          telemetry = await Telemetry.start(
+            TelemetryConfig.fromAppConfig(config),
+          );
+        } else {
+          final resolvedEndpoint = await OtelTxtResolver.resolve();
+          if (resolvedEndpoint != null) {
+            _assertValidOtlpEndpoint(resolvedEndpoint);
+          }
+          final baseTelemetryConfig = TelemetryConfig.fromAppConfig(config);
+          final txtConfig = TelemetryConfig(
+            serviceName: baseTelemetryConfig.serviceName,
+            serviceVersion: baseTelemetryConfig.serviceVersion,
+            endpoint: resolvedEndpoint,
+            protocol: baseTelemetryConfig.protocol,
+            headers: baseTelemetryConfig.headers,
+            resourceAttributes: baseTelemetryConfig.resourceAttributes,
+            exportInterval: baseTelemetryConfig.exportInterval,
+            maxQueue: baseTelemetryConfig.maxQueue,
+            consoleMirror: baseTelemetryConfig.consoleMirror,
+          );
+          telemetry = await Telemetry.start(txtConfig);
+        }
       } catch (e, st) {
         warnings.add(BootstrapWarning('telemetry', e));
         bootLogger.log(
@@ -346,14 +353,13 @@ class Bootstrap {
     //    degrades to the existing cache), but the call is still guarded
     //    here so the "no step may throw" contract holds regardless.
     final flagsConfig = FlagsConfig.fromAppConfig(config);
-    final flagSource =
-        (flagsConfig.posthogHost != null &&
-            flagsConfig.posthogProjectKey != null)
-        ? PostHogFlagSource(
-            host: Uri.parse(flagsConfig.posthogHost!),
-            projectKey: flagsConfig.posthogProjectKey!,
-          )
-        : const _NoPostHogFlagSource();
+    final flagHost = flagsConfig.posthogHost != null
+        ? Uri.parse(flagsConfig.posthogHost!)
+        : flagsConfig.licenseServerUrl;
+    final flagSource = PostHogFlagSource(
+      host: flagHost,
+      projectKey: flagsConfig.posthogProjectKey ?? flagsConfig.productKey,
+    );
     final featureFlags = FeatureFlags(
       config: flagsConfig,
       flags: flagSource,
@@ -458,7 +464,7 @@ class Bootstrap {
     //    up hosting the app (never a throwaway one built here), keeping
     //    the API client and the auth controller it takes tokens from in
     //    the same provider scope, and syncing baseUrl changes when
-    //    `appConfigProvider` updates.
+    //    `appConfigProvider` or `apiBaseUrlProvider` updates.
     final apiClientOverride = apiClientProvider.overrideWith((ref) {
       final client = PenguinApiClient(
         config: ref.read(appConfigProvider),
@@ -471,9 +477,17 @@ class Bootstrap {
         appConfigProvider,
         (_, next) => client.setBaseUrl(next.apiBaseUrl),
       );
+      ref.listen<Uri>(apiBaseUrlProvider, (_, next) {
+        client.setBaseUrl(next);
+      });
+      client.setBaseUrl(ref.read(apiBaseUrlProvider));
       ref.onDispose(client.close);
       return client;
     });
+
+    final apiBaseUrlOverride = apiBaseUrlProvider.overrideWith(
+      () => ApiBaseUrlNotifier(config.apiBaseUrl),
+    );
 
     // 8. Connectivity monitor — a lazy override so `.start()` runs once,
     //    lazily, in the container the app actually uses; its failure is
@@ -515,12 +529,28 @@ class Bootstrap {
         ref.onDispose(offlineDatabase.close);
         return offlineDatabase;
       }),
+      apiBaseUrlOverride,
       telemetryProvider.overrideWithValue(telemetry),
+      telemetryLogsAndTracesOptInProvider.overrideWith(
+        () => TelemetryLogsAndTracesOptInNotifier(telemetry),
+      ),
       loggerProvider.overrideWithValue(logger),
       metricsSinkProvider.overrideWithValue(metrics),
       traceSinkProvider.overrideWithValue(traces),
       featureFlagsOverride,
-      authBackendProvider.overrideWithValue(authBackend),
+      if (injectedAuthBackend != null)
+        authBackendProvider.overrideWithValue(authBackend)
+      else
+        authBackendProvider.overrideWith((ref) {
+          final baseUrl = ref.watch(apiBaseUrlProvider);
+          return switch (manifest.auth) {
+            HostedAuthConfig() => HostedLoginBackend(manifest.auth),
+            PasswordAuthConfig() => PasswordAuthBackend(
+              manifest.auth,
+              apiBaseUrl: baseUrl,
+            ),
+          };
+        }),
       apiClientOverride,
       connectivityOverride,
       if (raspEngine != null) raspEngineProvider.overrideWithValue(raspEngine),

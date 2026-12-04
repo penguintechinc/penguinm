@@ -2,7 +2,13 @@ import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_ui/penguin_ui.dart';
-import 'features/home/home_module.dart';
+import 'features/activity/activity_module.dart';
+import 'features/chat/chat_module.dart';
+import 'features/communities/communities_module.dart';
+import 'features/forums/forums_module.dart';
+import 'features/leaderboard/leaderboard_module.dart';
+import 'features/profile/profile_module.dart';
+import 'features/voice/voice_module.dart';
 
 /// Semantic version for Waddles, kept in sync with `pubspec.yaml`.
 const String appVersion = '0.1.0';
@@ -24,19 +30,35 @@ AppManifest buildManifestFor({required AppConfig config}) {
     appName: 'waddles',
     appVersion: appVersion,
     config: config,
-    auth: AuthConfig.hosted(
-      issuer: config.apiBaseUrl,
-      clientId: const String.fromEnvironment(
-        'OAUTH_CLIENT_ID',
-        defaultValue: 'io.penguintech.waddles',
-      ),
-      redirectUri: const String.fromEnvironment(
-        'OAUTH_REDIRECT_URI',
-        defaultValue: 'io.penguintech.waddles.dev://oauth/callback',
-      ),
+    auth: const AuthConfig.password(
+      loginPath: '/api/v1/auth/login',
+      refreshPath: '/api/v1/auth/refresh',
+      logoutPath: '/api/v1/auth/logout',
+      profilePath: '/api/v1/auth/me',
+      mfa: true,
     ),
-    brand: const AppBrand(displayName: 'Waddles'),
-    features: const [HomeModule()],
+    brand: const AppBrand(displayName: 'Waddles', logoAsset: 'assets/logo.png'),
+    features: [
+      CommunitiesModule(),
+      ChatModule(),
+      ForumsModule(),
+      VoiceModule(),
+      ActivityModule(),
+      LeaderboardModule(),
+      ProfileModule(),
+    ],
+    serverPresets: [
+      ServerPreset(label: 'Global', url: Uri.parse('https://app.waddles.app')),
+      ServerPreset(label: 'EU', url: Uri.parse('https://eu-app.waddles.app')),
+      ServerPreset(
+        label: 'Beta',
+        url: Uri.parse('https://waddles.penguintech.cloud'),
+      ),
+      ServerPreset(
+        label: 'Alpha',
+        url: Uri.parse('https://waddles-alpha.penguintech.cloud:8443'),
+      ),
+    ],
     applicationId: 'io.penguintech.waddles',
   );
 }

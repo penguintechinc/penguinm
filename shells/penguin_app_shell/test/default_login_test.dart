@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_telemetry/penguin_telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 import 'package:penguin_ui/penguin_ui.dart' show AppBrand;
 
@@ -49,6 +50,7 @@ AppManifest _manifest({
   Widget Function(BuildContext, WidgetRef)? loginBuilder,
   AppBrand brand = const AppBrand(),
   Uri? apiBaseUrl,
+  List<ServerPreset> serverPresets = const [],
 }) => AppManifest(
   productKey: 'product',
   appName: 'Test App',
@@ -64,18 +66,21 @@ AppManifest _manifest({
   features: const [],
   loginBuilder: loginBuilder,
   brand: brand,
+  serverPresets: serverPresets,
 );
 
 Future<ProviderContainer> _pump(
   WidgetTester tester,
   AppManifest manifest, {
   required FakeAuthBackend authBackend,
+  List<Override> extraOverrides = const [],
 }) async {
   final overrides = <Override>[
     initialAppConfigProvider.overrideWithValue(manifest.config),
     keyValueStoreProvider.overrideWithValue(InMemoryKeyValueStore()),
     authBackendProvider.overrideWithValue(authBackend),
     sessionStoreProvider.overrideWithValue(_FakeSessionStore()),
+    ...extraOverrides,
   ];
   late ProviderContainer container;
   await tester.pumpWidget(
@@ -275,6 +280,240 @@ void main() {
 
         expect(authBackend.loginRequests, hasLength(1));
         expect(authBackend.loginRequests.single, isA<FromLoginResponse>());
+      },
+    );
+
+    testWidgets(
+      'AuthConfig.password renders a logo image when the brand specifies one',
+      (tester) async {
+        final manifest = _manifest(
+          auth: const AuthConfig.password(),
+          brand: const AppBrand(logoAsset: 'assets/logo.png'),
+        );
+        await _pump(tester, manifest, authBackend: FakeAuthBackend());
+
+        expect(find.byType(Image), findsOneWidget);
+        tester.takeException();
+      },
+    );
+  });
+
+  group('Server URL footer and modals', () {
+    testWidgets('shows host with explicit port in footer label', (
+      tester,
+    ) async {
+      final urlWithPort = Uri.parse('https://api.product.example:8443');
+      final manifest = _manifest(apiBaseUrl: urlWithPort);
+      await _pump(
+        tester,
+        manifest,
+        authBackend: FakeAuthBackend(),
+        extraOverrides: [
+          apiBaseUrlProvider.overrideWith(
+            () => ApiBaseUrlNotifier(urlWithPort),
+          ),
+        ],
+      );
+
+      expect(find.text('Server: api.product.example:8443'), findsOneWidget);
+    });
+
+    testWidgets(
+      'override modal validates custom URL, applies, cancels, and resets when no presets exist',
+      (tester) async {
+        final defaultUrl = Uri.parse('https://api.product.example');
+        final manifest = _manifest(apiBaseUrl: defaultUrl);
+        await _pump(
+          tester,
+          manifest,
+          authBackend: FakeAuthBackend(),
+          extraOverrides: [
+            apiBaseUrlProvider.overrideWith(
+              () => ApiBaseUrlNotifier(defaultUrl),
+            ),
+          ],
+        );
+
+        // Open override dialog.
+        await tester.tap(find.byKey(const Key('login_server_url_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Server URL Override'), findsOneWidget);
+        expect(
+          find.byKey(const Key('server_url_override_field')),
+          findsOneWidget,
+        );
+
+        // Invalid URL shows validation error and keeps dialog open.
+        await tester.enterText(
+          find.byKey(const Key('server_url_override_field')),
+          'not-a-valid-url',
+        );
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Enter a valid http:// or https:// URL'),
+          findsOneWidget,
+        );
+
+        // Valid URL applies and updates footer label.
+        await tester.enterText(
+          find.byKey(const Key('server_url_override_field')),
+          'https://selfhosted.example',
+        );
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server URL Override'), findsNothing);
+        expect(find.text('Server: selfhosted.example'), findsOneWidget);
+
+        // Cancel leaves the current URL unchanged.
+        await tester.tap(find.byKey(const Key('login_server_url_button')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('server_url_override_field')),
+          'https://ignored.example',
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server: selfhosted.example'), findsOneWidget);
+
+        // Reset restores the manifest default URL.
+        await tester.tap(find.byKey(const Key('login_server_url_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Reset'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server: api.product.example'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'override modal supports named server presets and switching to Other',
+      (tester) async {
+        final globalUrl = Uri.parse('https://global.product.example');
+        final euUrl = Uri.parse('https://eu.product.example');
+        final presets = [
+          ServerPreset(label: 'Global', url: globalUrl),
+          ServerPreset(label: 'EU', url: euUrl),
+        ];
+        final manifest = _manifest(
+          apiBaseUrl: globalUrl,
+          serverPresets: presets,
+        );
+        await _pump(
+          tester,
+          manifest,
+          authBackend: FakeAuthBackend(),
+          extraOverrides: [
+            apiBaseUrlProvider.overrideWith(
+              () => ApiBaseUrlNotifier(globalUrl),
+            ),
+          ],
+        );
+
+        // Open dialog — Global preset is matched, so TextField is hidden.
+        await tester.tap(find.byKey(const Key('login_server_url_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('server_preset_global')), findsOneWidget);
+        expect(find.byKey(const Key('server_preset_eu')), findsOneWidget);
+        expect(find.byKey(const Key('server_preset_other')), findsOneWidget);
+        expect(
+          find.byKey(const Key('server_url_override_field')),
+          findsNothing,
+        );
+        expect(find.text(globalUrl.toString()), findsOneWidget);
+
+        // Select EU preset and apply.
+        await tester.tap(find.byKey(const Key('server_preset_eu')));
+        await tester.pumpAndSettle();
+        expect(find.text(euUrl.toString()), findsOneWidget);
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server: eu.product.example'), findsOneWidget);
+
+        // Reopen, switch to Other, enter custom URL, and apply.
+        await tester.tap(find.byKey(const Key('login_server_url_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('server_preset_other')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('server_url_override_field')),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(const Key('server_url_override_field')),
+          'https://custom.product.example',
+        );
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        expect(find.text('Server: custom.product.example'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Telemetry & Privacy modal toggles opt-in when provider is available',
+      (tester) async {
+        final telemetry = await Telemetry.start(
+          const TelemetryConfig(serviceName: 'test', serviceVersion: '1.0.0'),
+          exporter: const NoopExporter(),
+        );
+        try {
+          await _pump(
+            tester,
+            _manifest(),
+            authBackend: FakeAuthBackend(),
+            extraOverrides: [
+              telemetryLogsAndTracesOptInProvider.overrideWith(
+                () => TelemetryLogsAndTracesOptInNotifier(telemetry),
+              ),
+            ],
+          );
+
+          await tester.tap(
+            find.byKey(const Key('login_telemetry_privacy_button')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Share anonymized logs & traces'), findsOneWidget);
+
+          var tile = tester.widget<SwitchListTile>(
+            find.byKey(const Key('telemetry_opt_in_switch')),
+          );
+          expect(tile.value, isTrue);
+
+          await tester.tap(find.byKey(const Key('telemetry_opt_in_switch')));
+          await tester.pumpAndSettle();
+          tile = tester.widget<SwitchListTile>(
+            find.byKey(const Key('telemetry_opt_in_switch')),
+          );
+          expect(tile.value, isFalse);
+          expect(telemetry.exportLogsAndTraces, isFalse);
+
+          await tester.tap(find.text('Done'));
+          await tester.pumpAndSettle();
+          expect(find.text('Share anonymized logs & traces'), findsNothing);
+        } finally {
+          await telemetry.shutdown();
+        }
+      },
+    );
+
+    testWidgets(
+      'Telemetry & Privacy modal degrades gracefully without opt-in provider',
+      (tester) async {
+        await _pump(tester, _manifest(), authBackend: FakeAuthBackend());
+
+        await tester.tap(
+          find.byKey(const Key('login_telemetry_privacy_button')),
+        );
+        await tester.pumpAndSettle();
+
+        final tile = tester.widget<SwitchListTile>(
+          find.byKey(const Key('telemetry_opt_in_switch')),
+        );
+        expect(tile.value, isTrue);
+        expect(tile.onChanged, isNull);
+
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+        expect(find.text('Share anonymized logs & traces'), findsNothing);
       },
     );
   });

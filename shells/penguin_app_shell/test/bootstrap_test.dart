@@ -337,6 +337,48 @@ void main() {
       expect(callerContainer.read(_moduleValueProvider), 'from-caller');
       expect(callerContainer.read(_onlyModule1Provider), 'only-1');
     });
+
+    test('valid otlp endpoint starts telemetry with zero warnings', () async {
+      final manifest = _manifest(
+        otlpEndpoint: Uri.parse('https://otel.penguinm.example/v1/traces'),
+      );
+      final result = await Bootstrap.run(
+        manifest,
+        services: ShellServices(
+          flagCache: InMemoryFlagCache(),
+          keyValueStore: InMemoryKeyValueStore(),
+          offlineDatabase: OfflineDatabase.inMemory(),
+        ),
+      );
+
+      expect(result.warnings, isEmpty);
+      final container = ProviderContainer(overrides: result.overrides);
+      addTearDown(container.dispose);
+      expect(container.read(telemetryProvider), isA<Telemetry>());
+    });
+
+    test(
+      'apiBaseUrlProvider updates propagate to apiClientProvider and telemetry opt-in defaults on',
+      () async {
+        final manifest = _manifest();
+        final result = await Bootstrap.run(manifest, services: services());
+        final container = ProviderContainer(overrides: result.overrides);
+        addTearDown(container.dispose);
+
+        final client = container.read(apiClientProvider);
+        expect(client, isA<PenguinApiClient>());
+
+        final nextUrl = Uri.parse('https://override.penguinm.example');
+        container.read(apiBaseUrlProvider.notifier).setBaseUrl(nextUrl);
+        expect(container.read(apiBaseUrlProvider), nextUrl);
+
+        expect(container.read(telemetryLogsAndTracesOptInProvider), isTrue);
+        container
+            .read(telemetryLogsAndTracesOptInProvider.notifier)
+            .setEnabled(false);
+        expect(container.read(telemetryLogsAndTracesOptInProvider), isFalse);
+      },
+    );
   });
 }
 
