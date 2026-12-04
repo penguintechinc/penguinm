@@ -1,0 +1,9 @@
+{
+  "PENGUIN_ENV": "prealpha",
+  "API_BASE_URL": "https://app.waddles.app",
+  "POSTHOG_HOST": "https://license.penguintech.io",
+  "POSTHOG_PROJECT_KEY": "phc_dev",
+  "LICENSE_SERVER_URL": "https://license.penguintech.io",
+  "OAUTH_CLIENT_ID": "io.penguintech.waddles",
+  "OAUTH_REDIRECT_URI": "io.penguintech.waddles.dev://oauth/callback"
+}

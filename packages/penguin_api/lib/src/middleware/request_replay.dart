@@ -50,3 +50,15 @@ http.BaseRequest copyRequestForReplay(http.BaseRequest request) {
   copy.headers.addAll(request.headers);
   return copy;
 }
+
+/// Cancels and discards [response]'s body stream so underlying HTTP sockets
+/// do not leak when an intermediate response is discarded before a retry or
+/// replay.
+Future<void> discardResponseStream(http.StreamedResponse response) async {
+  final subscription = response.stream.listen(
+    (_) {},
+    onError: (Object _, StackTrace _) {},
+    cancelOnError: true,
+  );
+  await subscription.cancel();
+}

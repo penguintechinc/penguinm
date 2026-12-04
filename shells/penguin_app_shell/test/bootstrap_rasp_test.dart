@@ -4,6 +4,7 @@ import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_flags/penguin_flags.dart';
+import 'package:penguin_offline/penguin_offline.dart' show OfflineDatabase;
 import 'package:penguin_telemetry/penguin_telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
@@ -46,16 +47,27 @@ InMemoryFlagCache _flagCache({required bool raspEnabled}) => InMemoryFlagCache(
 );
 
 void main() {
+  ShellServices services({
+    required FakeRaspEngine raspEngine,
+    required bool raspEnabled,
+  }) {
+    final db = OfflineDatabase.inMemory();
+    addTearDown(db.close);
+    return ShellServices(
+      raspEngine: raspEngine,
+      flagCache: _flagCache(raspEnabled: raspEnabled),
+      keyValueStore: InMemoryKeyValueStore(),
+      offlineDatabase: db,
+    );
+  }
+
   group('Bootstrap.run RASP phase', () {
     test('flag ON + policy enabled starts the injected engine', () async {
       final fake = FakeRaspEngine();
       final manifest = _manifest(raspPolicy: const RaspPolicy(enabled: true));
       final result = await Bootstrap.run(
         manifest,
-        services: ShellServices(
-          raspEngine: fake,
-          flagCache: _flagCache(raspEnabled: true),
-        ),
+        services: services(raspEngine: fake, raspEnabled: true),
       );
 
       expect(fake.started, isTrue);
@@ -75,10 +87,7 @@ void main() {
       final manifest = _manifest(raspPolicy: const RaspPolicy(enabled: true));
       final result = await Bootstrap.run(
         manifest,
-        services: ShellServices(
-          raspEngine: fake,
-          flagCache: _flagCache(raspEnabled: false),
-        ),
+        services: services(raspEngine: fake, raspEnabled: false),
       );
 
       expect(fake.started, isFalse);
@@ -98,10 +107,7 @@ void main() {
         final manifest = _manifest(); // const RaspPolicy() ⇒ enabled: false
         final result = await Bootstrap.run(
           manifest,
-          services: ShellServices(
-            raspEngine: fake,
-            flagCache: _flagCache(raspEnabled: true),
-          ),
+          services: services(raspEngine: fake, raspEnabled: true),
         );
 
         expect(fake.started, isFalse);
@@ -130,10 +136,7 @@ void main() {
 
         final result = await Bootstrap.run(
           manifest,
-          services: ShellServices(
-            raspEngine: fake,
-            flagCache: _flagCache(raspEnabled: true),
-          ),
+          services: services(raspEngine: fake, raspEnabled: true),
         );
 
         expect(fake.started, isTrue);

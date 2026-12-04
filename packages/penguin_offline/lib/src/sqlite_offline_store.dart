@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:penguin_core/penguin_core.dart';
+
 import 'cached_entry.dart';
 import 'offline_database.dart';
 import 'offline_store.dart';
@@ -8,11 +10,15 @@ import 'offline_store.dart';
 /// Every statement binds `collection`/`id`/`json` as parameters — none of
 /// them are ever interpolated into SQL text.
 class SqliteOfflineStore implements OfflineStore {
-  /// Creates a store reading and writing through [db].
-  const SqliteOfflineStore(this.db);
+  /// Creates a store reading and writing through [db], stamping entries
+  /// without an explicit `fetchedAt` via [clock] (defaults to [SystemClock]).
+  const SqliteOfflineStore(this.db, {Clock? clock})
+    : _clock = clock ?? const SystemClock();
 
   /// The underlying database connection.
   final OfflineDatabase db;
+
+  final Clock _clock;
 
   @override
   Future<void> put(
@@ -21,7 +27,7 @@ class SqliteOfflineStore implements OfflineStore {
     Map<String, Object?> data, {
     DateTime? fetchedAt,
   }) async {
-    final effectiveFetchedAt = fetchedAt ?? DateTime.now();
+    final effectiveFetchedAt = fetchedAt ?? _clock.now();
     db.execute(
       '''
       INSERT INTO cache_entries (collection, id, json, fetched_at)

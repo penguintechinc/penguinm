@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:penguin_auth/penguin_auth.dart';
 import 'package:penguin_core/penguin_core.dart';
 import 'support/fake_clock.dart';
+import 'support/jwt_test_utils.dart';
 
 void main() {
   group('PasswordAuthBackend', () {
@@ -700,5 +701,310 @@ void main() {
         expect((failure as ServerFailure).statusCode, 401);
       }
     });
+
+    testWidgets(
+      'resolveEndpoint preserves base URL path prefix and normalizes slashes',
+      (tester) async {
+        const config = PasswordAuthConfig(
+          loginPath: '/api/v1/auth/login',
+          refreshPath: 'api/v1/auth/refresh',
+          logoutPath: '//api/v1/auth/logout',
+          profilePath: '/api/v1/auth/profile',
+        );
+
+        final prefixedNoTrailing = PasswordAuthBackend(
+          config,
+          apiBaseUrl: Uri.parse('https://api.example.com:8443/cloud/v2'),
+          clock: clock,
+        );
+        expect(
+          prefixedNoTrailing.resolveEndpoint(config.loginPath).toString(),
+          'https://api.example.com:8443/cloud/v2/api/v1/auth/login',
+        );
+        expect(
+          prefixedNoTrailing.resolveEndpoint(config.refreshPath).toString(),
+          'https://api.example.com:8443/cloud/v2/api/v1/auth/refresh',
+        );
+        expect(
+          prefixedNoTrailing.resolveEndpoint(config.logoutPath).toString(),
+          'https://api.example.com:8443/cloud/v2/api/v1/auth/logout',
+        );
+        expect(
+          prefixedNoTrailing.resolveEndpoint(config.profilePath).toString(),
+          'https://api.example.com:8443/cloud/v2/api/v1/auth/profile',
+        );
+        expect(
+          prefixedNoTrailing.resolveEndpoint('/').toString(),
+          'https://api.example.com:8443/cloud/v2',
+        );
+
+        final prefixedWithTrailing = PasswordAuthBackend(
+          config,
+          apiBaseUrl: Uri.parse('https://api.example.com/cloud/'),
+          clock: clock,
+        );
+        expect(
+          prefixedWithTrailing.resolveEndpoint(config.loginPath).toString(),
+          'https://api.example.com/cloud/api/v1/auth/login',
+        );
+
+        final rootWithTrailing = PasswordAuthBackend(
+          config,
+          apiBaseUrl: Uri.parse('https://api.example.com/'),
+          clock: clock,
+        );
+        expect(
+          rootWithTrailing.resolveEndpoint(config.loginPath).toString(),
+          'https://api.example.com/api/v1/auth/login',
+        );
+        expect(
+          rootWithTrailing.resolveEndpoint('').toString(),
+          'https://api.example.com/',
+        );
+      },
+    );
+
+    testWidgets(
+      'login, refresh, and logout preserve apiBaseUrl path prefix in HTTP requests',
+      (tester) async {
+        final requestedUrls = <Uri>[];
+        final jwt = buildTestJwt({'sub': 'user-123', 'exp': 9999999999});
+
+        final mockClient = MockClient((request) async {
+          requestedUrls.add(request.url);
+          if (request.url.path.endsWith('/logout')) {
+            return http.Response(jsonEncode({'success': true}), 200);
+          }
+          return http.Response(
+            jsonEncode({
+              'access_token': jwt,
+              'refresh_token': 'refresh-123',
+              'expires_in': 3600,
+            }),
+            200,
+          );
+        });
+
+        final backend = PasswordAuthBackend(
+          const AuthConfig.password() as PasswordAuthConfig,
+          apiBaseUrl: Uri.parse('https://api.example.com/tenant/prefix/'),
+          client: mockClient,
+          clock: clock,
+        );
+
+        final loginResult = await backend.login(
+          const LoginRequest.password(
+            email: 'user@example.com',
+            password: 'password123',
+          ),
+        );
+        expect(loginResult.isOk, isTrue);
+
+        final session = loginResult.valueOrNull!;
+        final refreshResult = await backend.refresh(session);
+        expect(refreshResult.isOk, isTrue);
+
+        final logoutResult = await backend.logout(session);
+        expect(logoutResult.isOk, isTrue);
+
+        expect(requestedUrls.map((u) => u.toString()), [
+          'https://api.example.com/tenant/prefix/api/v1/auth/login',
+          'https://api.example.com/tenant/prefix/api/v1/auth/refresh',
+          'https://api.example.com/tenant/prefix/api/v1/auth/logout',
+        ]);
+      },
+    );
+
+    testWidgets(
+      'refresh: preserves prior refreshToken when server omits refresh_token',
+      (tester) async {
+        final jwt = buildTestJwt({'sub': 'user-123', 'exp': 9999999999});
+        final session = Session(
+          accessToken: 'old-token',
+          refreshToken: 'original-refresh-token',
+          expiresAt: clock.now().add(const Duration(hours: 1)),
+          claims: JwtClaims.decode(jwt),
+        );
+
+        final mockClient = MockClient(
+          (_) async => http.Response(
+            jsonEncode({'access_token': jwt, 'expires_in': 3600}),
+            200,
+          ),
+        );
+
+        final backend = PasswordAuthBackend(
+          AuthConfig.password(),
+          apiBaseUrl: Uri.parse('https://api.example.com'),
+          client: mockClient,
+          clock: clock,
+        );
+
+        final result = await backend.refresh(session);
+
+        expect(result.isOk, isTrue);
+        expect(result.valueOrNull!.refreshToken, 'original-refresh-token');
+      },
+    );
+
+    testWidgets(
+      'refresh: preserves prior refreshToken when server sends empty refresh_token',
+      (tester) async {
+        final jwt = buildTestJwt({'sub': 'user-123', 'exp': 9999999999});
+        final session = Session(
+          accessToken: 'old-token',
+          refreshToken: 'original-refresh-token',
+          expiresAt: clock.now().add(const Duration(hours: 1)),
+          claims: JwtClaims.decode(jwt),
+        );
+
+        final mockClient = MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'access_token': jwt,
+              'refresh_token': '',
+              'expires_in': 3600,
+            }),
+            200,
+          ),
+        );
+
+        final backend = PasswordAuthBackend(
+          AuthConfig.password(),
+          apiBaseUrl: Uri.parse('https://api.example.com'),
+          client: mockClient,
+          clock: clock,
+        );
+
+        final result = await backend.refresh(session);
+
+        expect(result.isOk, isTrue);
+        expect(result.valueOrNull!.refreshToken, 'original-refresh-token');
+      },
+    );
+
+    testWidgets(
+      'login (FromLoginResponse): prefers JWT claims.exp over 1 hour default',
+      (tester) async {
+        final expTime = DateTime.utc(2024, 1, 1, 5, 30);
+        final jwt = buildTestJwt({
+          'sub': 'user-123',
+          'exp': expTime.millisecondsSinceEpoch ~/ 1000,
+        });
+
+        final backend = PasswordAuthBackend(
+          AuthConfig.password(),
+          apiBaseUrl: Uri.parse('https://api.example.com'),
+          clock: clock,
+        );
+
+        final result = await backend.login(
+          LoginRequest.fromLoginResponse(
+            LoginResponse(
+              success: true,
+              token: jwt,
+              refreshToken: 'refresh-123',
+            ),
+          ),
+        );
+
+        expect(result.isOk, isTrue);
+        expect(result.valueOrNull!.expiresAt, expTime);
+      },
+    );
+
+    testWidgets(
+      'login (LoginResponse JSON): uses expires_in when JWT has no exp claim',
+      (tester) async {
+        final jwtWithoutExp = buildTestJwt({'sub': 'user-123'});
+        final mockClient = MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'success': true,
+              'token': jwtWithoutExp,
+              'refreshToken': 'refresh-123',
+              'expires_in': 1800,
+            }),
+            200,
+          ),
+        );
+
+        final backend = PasswordAuthBackend(
+          AuthConfig.password(),
+          apiBaseUrl: Uri.parse('https://api.example.com'),
+          client: mockClient,
+          clock: clock,
+        );
+
+        final result = await backend.login(
+          const LoginRequest.password(
+            email: 'user@example.com',
+            password: 'password123',
+          ),
+        );
+
+        expect(result.isOk, isTrue);
+        expect(
+          result.valueOrNull!.expiresAt,
+          clock.now().add(const Duration(seconds: 1800)),
+        );
+      },
+    );
+
+    testWidgets(
+      'login (FromLoginResponse): falls back to 1 hour when JWT has no exp claim',
+      (tester) async {
+        final jwtWithoutExp = buildTestJwt({'sub': 'user-123'});
+
+        final backend = PasswordAuthBackend(
+          AuthConfig.password(),
+          apiBaseUrl: Uri.parse('https://api.example.com'),
+          clock: clock,
+        );
+
+        final result = await backend.login(
+          LoginRequest.fromLoginResponse(
+            LoginResponse(success: true, token: jwtWithoutExp),
+          ),
+        );
+
+        expect(result.isOk, isTrue);
+        expect(
+          result.valueOrNull!.expiresAt,
+          clock.now().add(const Duration(hours: 1)),
+        );
+      },
+    );
+
+    testWidgets(
+      'login (standard response): uses claims.exp when expires_in is omitted',
+      (tester) async {
+        final expTime = DateTime.utc(2024, 1, 1, 4, 0);
+        final jwt = buildTestJwt({
+          'sub': 'user-123',
+          'exp': expTime.millisecondsSinceEpoch ~/ 1000,
+        });
+        final mockClient = MockClient(
+          (_) async => http.Response(jsonEncode({'access_token': jwt}), 200),
+        );
+
+        final backend = PasswordAuthBackend(
+          AuthConfig.password(),
+          apiBaseUrl: Uri.parse('https://api.example.com'),
+          client: mockClient,
+          clock: clock,
+        );
+
+        final result = await backend.login(
+          const LoginRequest.password(
+            email: 'user@example.com',
+            password: 'password123',
+          ),
+        );
+
+        expect(result.isOk, isTrue);
+        expect(result.valueOrNull!.expiresAt, expTime);
+      },
+    );
   });
 }

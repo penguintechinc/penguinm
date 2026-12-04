@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:penguin_offline/src/offline_database.dart';
 import 'package:penguin_offline/src/sqlite_offline_store.dart';
+import 'package:penguin_testing/penguin_testing.dart' show FakeClock;
 
 void main() {
   group('SqliteOfflineStore (in-memory)', () {
@@ -50,6 +51,32 @@ void main() {
         entry.fetchedAt.isAfter(after.add(const Duration(seconds: 2))),
         isFalse,
       );
+    });
+
+    test('put without fetchedAt uses the injected Clock', () async {
+      final clock = FakeClock(DateTime(2026, 5, 1, 10, 30));
+      final clockedStore = SqliteOfflineStore(db, clock: clock);
+
+      await clockedStore.put('users', 'u1', {'name': 'Alice'});
+      final first = await clockedStore.get('users', 'u1');
+      expect(first!.fetchedAt, DateTime(2026, 5, 1, 10, 30));
+
+      clock.advance(const Duration(minutes: 45));
+      await clockedStore.put('users', 'u1', {'name': 'Alice Updated'});
+      final second = await clockedStore.get('users', 'u1');
+      expect(second!.fetchedAt, DateTime(2026, 5, 1, 11, 15));
+    });
+
+    test('put with explicit fetchedAt ignores the injected Clock', () async {
+      final clock = FakeClock(DateTime(2026, 5, 1, 10, 30));
+      final clockedStore = SqliteOfflineStore(db, clock: clock);
+      final explicit = DateTime(2026, 4, 1, 8, 0);
+
+      await clockedStore.put('users', 'u1', {
+        'name': 'Alice',
+      }, fetchedAt: explicit);
+      final entry = await clockedStore.get('users', 'u1');
+      expect(entry!.fetchedAt, explicit);
     });
 
     test(

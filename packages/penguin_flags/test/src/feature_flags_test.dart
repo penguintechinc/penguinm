@@ -210,6 +210,175 @@ void main() {
       expect(flags.hasTier(LicenseTier.enterprise), isTrue);
     });
 
+    test('bypassDomain skips license fetch, preserves flag fetch, and caches '
+        'enterprise tier', () async {
+      flagSource.setFlagValue('penguinm.springboard', true);
+      licenseSource
+        ..setTier(LicenseTier.free)
+        ..throwOnFetch = true;
+
+      final flags = FeatureFlags(
+        config: config(bypassDomain: true),
+        flags: flagSource,
+        license: licenseSource,
+        cache: FlagCache(),
+        log: logger,
+      );
+
+      var emitted = false;
+      flags.changes.listen((_) => emitted = true);
+
+      await flags.refresh(distinctId: 'user-123');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(licenseSource.fetchCount, 0);
+      expect(flagSource.fetchCount, 1);
+      expect(flags.isEnabled('penguinm.springboard'), isTrue);
+      expect(flags.tier, LicenseTier.enterprise);
+      expect(flags.hasTier(LicenseTier.enterprise), isTrue);
+      expect(flags.lastRefreshed, isNotNull);
+      expect(emitted, isTrue);
+
+      final reloaded = await FlagCache().load();
+      expect(reloaded, isNotNull);
+      expect(reloaded!.tier, 'enterprise');
+      expect(reloaded.flags['penguinm.springboard'], isTrue);
+    });
+
+    test('bypassDomain saves enterprise tier and notifies even when PostHog '
+        'is unconfigured', () async {
+      final flags = FeatureFlags(
+        config: FlagsConfig(
+          productKey: 'penguinm',
+          licenseServerUrl: Uri.parse('https://license.example.com'),
+          bypassDomain: true,
+        ),
+        flags: flagSource,
+        license: licenseSource,
+        cache: FlagCache(),
+        log: logger,
+      );
+
+      var emitted = false;
+      flags.changes.listen((_) => emitted = true);
+
+      await flags.refresh(distinctId: 'user-123');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(licenseSource.fetchCount, 0);
+      expect(flagSource.fetchCount, 0);
+      expect(flags.tier, LicenseTier.enterprise);
+      expect(flags.lastRefreshed, isNotNull);
+      expect(emitted, isTrue);
+
+      final reloaded = await FlagCache().load();
+      expect(reloaded, isNotNull);
+      expect(reloaded!.tier, 'enterprise');
+    });
+
+    test('initialize restores enterprise tier from cache', () async {
+      SharedPreferences.setMockInitialValues({
+        'penguin_flags_cache':
+            '{"flags":{},"tier":"enterprise",'
+            '"lastFetched":"2026-01-01T00:00:00.000Z"}',
+      });
+
+      final gate = Completer<void>();
+      flagSource.fetchGate = gate.future;
+
+      final flags = FeatureFlags(
+        config: config(),
+        flags: flagSource,
+        license: licenseSource,
+        cache: FlagCache(),
+        log: logger,
+      );
+
+      await flags.initialize(distinctId: 'user-123');
+      expect(flags.tier, LicenseTier.enterprise);
+
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test(
+      'isMechanismEnabled returns true when disable flag is unseen',
+      () async {
+        final flags = FeatureFlags(
+          config: config(),
+          flags: flagSource,
+          license: licenseSource,
+          cache: FlagCache(),
+          log: logger,
+        );
+
+        await flags.initialize(distinctId: 'user-123');
+        expect(flags.isMechanismEnabled('penguinm.disable-otel'), isTrue);
+      },
+    );
+
+    test(
+      'isMechanismEnabled returns true when disable flag is false',
+      () async {
+        flagSource.setFlagValue('penguinm.disable-otel', false);
+
+        final flags = FeatureFlags(
+          config: config(),
+          flags: flagSource,
+          license: licenseSource,
+          cache: FlagCache(),
+          log: logger,
+        );
+
+        await flags.initialize(distinctId: 'user-123');
+        await Future<void>.delayed(Duration.zero);
+        expect(flags.isMechanismEnabled('penguinm.disable-otel'), isTrue);
+      },
+    );
+
+    test(
+      'isMechanismEnabled returns false when disable flag is true',
+      () async {
+        flagSource.setFlagValue('penguinm.disable-otel', true);
+
+        final flags = FeatureFlags(
+          config: config(),
+          flags: flagSource,
+          license: licenseSource,
+          cache: FlagCache(),
+          log: logger,
+        );
+
+        await flags.initialize(distinctId: 'user-123');
+        await Future<void>.delayed(Duration.zero);
+        expect(flags.isMechanismEnabled('penguinm.disable-otel'), isFalse);
+      },
+    );
+
+    test('isMechanismEnabled asserts productKey.disable- prefix in debug', () {
+      final flags = FeatureFlags(
+        config: config(),
+        flags: flagSource,
+        license: licenseSource,
+        cache: FlagCache(),
+        log: logger,
+      );
+
+      expect(
+        () => flags.isMechanismEnabled('waddlebot.disable-otel'),
+        throwsAssertionError,
+      );
+      expect(
+        () => flags.isMechanismEnabled('penguinm.otel'),
+        throwsAssertionError,
+      );
+      expect(
+        () => flags.isMechanismEnabled('disable-otel'),
+        throwsAssertionError,
+      );
+    });
+
     test('tier returns license entitlement when available', () async {
       licenseSource.setTier(LicenseTier.professional);
 

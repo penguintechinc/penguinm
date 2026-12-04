@@ -8,6 +8,19 @@ import 'package:penguin_ui/penguin_ui.dart';
 import 'feature_module.dart';
 import 'sibling_apps.dart';
 
+/// Named server environment preset shown in the login screen's Server URL
+/// override modal alongside the "Other" self-hosted option.
+class ServerPreset {
+  /// Creates a [ServerPreset] with a short [label] and [url].
+  const ServerPreset({required this.label, required this.url});
+
+  /// Short button label (e.g. `Global`, `EU`, `Beta`, `Alpha`).
+  final String label;
+
+  /// Target API base URL for this preset.
+  final Uri url;
+}
+
 /// Declarative description of one penguinm app: product identity,
 /// build-time config, auth mode, feature modules, and branding — the
 /// single input `runPenguinApp` needs to bootstrap and render the app.
@@ -32,6 +45,7 @@ class AppManifest {
     this.siblings = const [],
     this.applicationId,
     this.raspPolicy = const RaspPolicy(),
+    this.serverPresets = const [],
   });
 
   /// Backend product this app talks to; scopes feature-flag keys.
@@ -85,4 +99,8 @@ class AppManifest {
   /// disabled by default (non-breaking) — see `docs/RASP.md`. Only takes
   /// effect once `${productKey}.rasp` is also enabled via feature flags.
   final RaspPolicy raspPolicy;
+
+  /// Optional named server URL presets (e.g. Global, EU, Beta, Alpha)
+  /// offered as toggles in the login screen's server URL override modal.
+  final List<ServerPreset> serverPresets;
 }

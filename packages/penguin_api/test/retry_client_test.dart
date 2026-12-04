@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -155,7 +156,113 @@ void main() {
         await server.close(force: true);
       },
     );
+
+    test('drains/cancels discarded 503 stream before retrying', () async {
+      var attempt = 0;
+      var firstListened = false;
+      var firstCancelled = false;
+      var cancelledBeforeRetry = false;
+
+      // Intentionally unclosed stream: if RetryClient awaited drain() instead
+      // of cancelling, this test would hang; if it didn't touch the stream,
+      // onCancel would stay false.
+      final staleController = StreamController<List<int>>(
+        onListen: () => firstListened = true,
+        onCancel: () => firstCancelled = true,
+      );
+      addTearDown(staleController.close);
+
+      final inner = _StreamingClient((request) async {
+        attempt++;
+        if (attempt == 1) {
+          return http.StreamedResponse(staleController.stream, 503);
+        }
+        cancelledBeforeRetry = firstCancelled;
+        return http.StreamedResponse(
+          Stream<List<int>>.value(utf8.encode('recovered')),
+          200,
+        );
+      });
+
+      final client = RetryClient(
+        inner: inner,
+        policy: const RetryPolicy(
+          maxAttempts: 2,
+          baseDelay: Duration(milliseconds: 1),
+          jitter: false,
+        ),
+      );
+
+      final response = await client.get(Uri.parse('http://example.com/api'));
+
+      expect(response.statusCode, equals(200));
+      expect(response.body, equals('recovered'));
+      expect(firstListened, isTrue);
+      expect(firstCancelled, isTrue);
+      expect(cancelledBeforeRetry, isTrue);
+    });
+
+    test('does not discard final response stream on maxAttempts', () async {
+      var secondCancelled = false;
+      var attempt = 0;
+
+      final firstController = StreamController<List<int>>();
+      addTearDown(firstController.close);
+
+      final secondController = StreamController<List<int>>(
+        onCancel: () => secondCancelled = true,
+      );
+      secondController.add(utf8.encode('still-down'));
+      unawaited(secondController.close());
+
+      final inner = _StreamingClient((_) async {
+        attempt++;
+        return http.StreamedResponse(
+          attempt == 1 ? firstController.stream : secondController.stream,
+          503,
+        );
+      });
+
+      final client = RetryClient(
+        inner: inner,
+        policy: const RetryPolicy(
+          maxAttempts: 2,
+          baseDelay: Duration(milliseconds: 1),
+          jitter: false,
+        ),
+      );
+
+      final streamed = await client.send(
+        http.Request('GET', Uri.parse('http://example.com/api')),
+      );
+
+      expect(streamed.statusCode, equals(503));
+      expect(secondCancelled, isFalse);
+      expect(await streamed.stream.bytesToString(), equals('still-down'));
+    });
+
+    test('close forwards to inner client', () {
+      final inner = ScriptedClientBuilder().build();
+      final client = RetryClient(inner: inner);
+
+      expect(inner.closed, isFalse);
+      client.close();
+      expect(inner.closed, isTrue);
+    });
   });
+}
+
+class _StreamingClient extends http.BaseClient {
+  _StreamingClient(this._handler);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest request)
+  _handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.finalize();
+    return _handler(request);
+  }
 }
 
 /// Lets a test opt back into real sockets: `flutter_test` installs a fake

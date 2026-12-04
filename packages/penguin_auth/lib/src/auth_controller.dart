@@ -32,6 +32,11 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
   /// session the app has already moved past.
   int _generation = 0;
 
+  /// The generation of the most recent `logout()` call, used to ensure a
+  /// superseded `login()` or `_refreshSession()` only clears storage when a
+  /// logout actually owns the latest generation.
+  int? _lastLogoutGeneration;
+
   /// The single in-flight refresh, if any — every `refresh()` caller while
   /// one is pending (and still in the same [_generation]) awaits this same
   /// [Future] instead of starting a second `backend.refresh()` call.
@@ -145,14 +150,29 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
 
       switch (result) {
         case Ok(:final value):
-          state = AuthState.authenticated(value);
-          await ref.read(sessionStoreProvider).save(value);
+          try {
+            await ref.read(sessionStoreProvider).save(value);
+          } on StorageFailure catch (failure, st) {
+            ref
+                .read(loggerProvider)
+                .error(
+                  'Failed to persist session during login',
+                  error: failure,
+                  stackTrace: st,
+                );
+            if (generation != _generation) {
+              return Result.err(failure);
+            }
+            state = previousState;
+            return Result.err(failure);
+          }
           if (generation != _generation) {
-            // A newer operation ran during the save; undo the write and
-            // leave state exactly as that operation left it.
-            await ref.read(sessionStoreProvider).clear();
+            // A newer operation ran during the save; reconcile storage
+            // without wiping a newer login's saved session.
+            await _reconcileSupersededSave();
             return const Result.err(_supersededFailure);
           }
+          state = AuthState.authenticated(value);
           _scheduleRefresh(value);
           _eventController.add(AuthEvent.refreshed);
           return const Result.ok(null);
@@ -161,6 +181,13 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
           return Result.err(failure);
       }
     } catch (e, st) {
+      ref
+          .read(loggerProvider)
+          .error(
+            'AuthController.login threw unexpectedly',
+            error: e,
+            stackTrace: st,
+          );
       if (generation != _generation) {
         return Result.err(UnknownFailure(e, st));
       }
@@ -182,6 +209,8 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
   /// it's even issued, this logout has already fully applied.
   Future<void> logout() async {
     _generation++;
+    final generation = _generation;
+    _lastLogoutGeneration = generation;
     final session = switch (state) {
       Authenticated(:final session) => session,
       _ => null,
@@ -191,7 +220,9 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
     _refreshTimer = null;
     state = const AuthState.unauthenticated();
     _eventController.add(AuthEvent.unauthenticated);
-    await ref.read(sessionStoreProvider).clear();
+    if (generation == _generation) {
+      await ref.read(sessionStoreProvider).clear();
+    }
 
     if (session == null) return;
 
@@ -281,9 +312,8 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
   /// both after that call and after persisting the session: if
   /// `logout()`/`login()`/`initialize()` ran while either await was in
   /// flight, this refresh is stale and its result is discarded outright —
-  /// it must never overwrite a newer state, and a session it already
-  /// wrote to storage during the (now-stale) save is removed again rather
-  /// than left to linger.
+  /// it must never overwrite a newer state, and storage reconciliation
+  /// ensures a stale write never wipes a newer login's saved session.
   Future<bool> _refreshSession(Session session) async {
     final generation = _generation;
     try {
@@ -293,28 +323,90 @@ class AuthController extends Notifier<AuthState> implements TokenProvider {
         return false;
       }
       if (result case Ok(:final value)) {
-        state = AuthState.authenticated(value);
-        await ref.read(sessionStoreProvider).save(value);
-        if (generation != _generation) {
-          // A newer operation ran during the save; undo the write and
-          // leave state exactly as that operation left it.
-          await ref.read(sessionStoreProvider).clear();
+        try {
+          await ref.read(sessionStoreProvider).save(value);
+        } on StorageFailure catch (failure, st) {
+          ref
+              .read(loggerProvider)
+              .error(
+                'Failed to persist refreshed session',
+                error: failure,
+                stackTrace: st,
+              );
+          if (generation != _generation) {
+            return false;
+          }
+          _expireSession();
           return false;
         }
+        if (generation != _generation) {
+          // A newer operation ran during the save; reconcile storage
+          // without wiping a newer login's saved session.
+          await _reconcileSupersededSave();
+          return false;
+        }
+        state = AuthState.authenticated(value);
         _scheduleRefresh(value);
         _eventController.add(AuthEvent.refreshed);
         return true;
       }
-      state = const AuthState.expired();
-      _eventController.add(AuthEvent.unauthenticated);
+      _expireSession();
       return false;
-    } catch (_) {
+    } catch (e, st) {
+      ref
+          .read(loggerProvider)
+          .error(
+            'AuthController._refreshSession failed',
+            error: e,
+            stackTrace: st,
+          );
       if (generation != _generation) {
         return false;
       }
-      state = const AuthState.expired();
-      _eventController.add(AuthEvent.unauthenticated);
+      _expireSession();
       return false;
+    }
+  }
+
+  /// Transitions to [AuthState.expired], cancels any scheduled refresh timer,
+  /// and notifies listeners that the session is unauthenticated.
+  void _expireSession() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    state = const AuthState.expired();
+    _eventController.add(AuthEvent.unauthenticated);
+  }
+
+  bool get _shouldClearSupersededSave =>
+      _generation == _lastLogoutGeneration ||
+      state is Unauthenticated ||
+      state is Expired;
+
+  /// Reconciles secure storage after a `save()` completed in a superseded
+  /// generation: clears storage only when the latest generation is a logout (or
+  /// settled in a non-authenticated state), and restores an active newer
+  /// [Authenticated] session if a stale save overwrote it.
+  Future<void> _reconcileSupersededSave() async {
+    final currentGen = _generation;
+    if (_shouldClearSupersededSave) {
+      await ref.read(sessionStoreProvider).clear();
+      return;
+    }
+    if (state case Authenticated(:final session)) {
+      try {
+        await ref.read(sessionStoreProvider).save(session);
+        if (currentGen != _generation && _shouldClearSupersededSave) {
+          await ref.read(sessionStoreProvider).clear();
+        }
+      } on StorageFailure catch (failure, st) {
+        ref
+            .read(loggerProvider)
+            .error(
+              'Failed to restore active session after superseded save',
+              error: failure,
+              stackTrace: st,
+            );
+      }
     }
   }
 

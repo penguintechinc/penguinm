@@ -41,7 +41,8 @@ final offlineDatabaseProvider = Provider<OfflineDatabase>((ref) {
 /// Offline read cache, per spec §4.7.
 final offlineStoreProvider = Provider<OfflineStore>((ref) {
   final db = ref.watch(offlineDatabaseProvider);
-  return SqliteOfflineStore(db);
+  final clock = ref.watch(clockProvider);
+  return SqliteOfflineStore(db, clock: clock);
 });
 
 /// Sync queue for pending writes, per spec §4.7. Reuses `penguin_api`'s
@@ -54,6 +55,7 @@ final syncQueueProvider = Provider<SyncQueue>((ref) {
   final log = ref.watch(loggerProvider);
   final metrics = ref.watch(metricsSinkProvider);
   final api = ref.watch(apiClientProvider);
+  final clock = ref.watch(clockProvider);
 
   final queue = SyncQueue(
     db: db,
@@ -61,6 +63,7 @@ final syncQueueProvider = Provider<SyncQueue>((ref) {
     api: api,
     log: log,
     metrics: metrics,
+    clock: clock,
   );
   ref.onDispose(() => unawaited(queue.dispose()));
   return queue;

@@ -1061,6 +1061,7 @@ void main() {
             ),
             branding: const BrandingConfig(appName: 'Test App'),
             mfaConfig: const MFAConfig(enabled: true, codeLength: 4),
+            autoDiscoverAuthMethods: false,
             httpClient: client,
           ),
         ),

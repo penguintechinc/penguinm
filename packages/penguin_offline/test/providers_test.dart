@@ -2,13 +2,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_offline/src/connectivity_monitor.dart';
 import 'package:penguin_offline/src/connectivity_status.dart';
 import 'package:penguin_offline/src/offline_database.dart';
 import 'package:penguin_offline/src/offline_store.dart';
+import 'package:penguin_offline/src/pending_write.dart';
 import 'package:penguin_offline/src/providers.dart';
 import 'package:penguin_offline/src/sqlite_offline_store.dart';
 import 'package:penguin_offline/src/sync_queue.dart';
+import 'package:penguin_testing/penguin_testing.dart' show FakeClock;
 
 import 'support/api_test_support.dart';
 
@@ -88,4 +91,71 @@ void main() {
       expect(() => container.read(syncQueueProvider), returnsNormally);
     },
   );
+
+  test(
+    'offlineStoreProvider injects clockProvider into SqliteOfflineStore',
+    () async {
+      final fixedTime = DateTime(2026, 6, 15, 9, 0);
+      final clock = FakeClock(fixedTime);
+      final container = ProviderContainer(
+        overrides: [clockProvider.overrideWithValue(clock)],
+      );
+      addTearDown(container.dispose);
+
+      final store = container.read(offlineStoreProvider);
+      await store.put('users', 'u1', {'name': 'Alice'});
+      final entry = await store.get('users', 'u1');
+
+      expect(entry, isNotNull);
+      expect(entry!.fetchedAt, fixedTime);
+    },
+  );
+
+  test('syncQueueProvider injects clockProvider into SyncQueue', () async {
+    final failedTime = DateTime(2026, 6, 15, 10, 0);
+    final retryTime = DateTime(2026, 6, 15, 11, 0);
+    final clock = FakeClock(failedTime);
+    final scripted = ScriptedResponses([jsonResponse(422)]);
+    final api = PenguinApiClient(
+      config: testAppConfig(),
+      tokens: FakeTokenProvider(),
+      inner: MockClient(scripted.handle),
+      retry: const RetryPolicy(maxAttempts: 1),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(api),
+        clockProvider.overrideWithValue(clock),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final db = container.read(offlineDatabaseProvider);
+    final queue = container.read(syncQueueProvider);
+
+    await queue.enqueue(
+      PendingWrite(
+        id: 'w1',
+        method: 'POST',
+        path: '/orders',
+        createdAt: DateTime(2026, 6, 15, 8, 0),
+      ),
+    );
+    await queue.drain();
+
+    final deadRows = db.select(
+      'SELECT failed_at FROM dead_letters WHERE id = ?',
+      ['w1'],
+    );
+    expect(deadRows.single['failed_at'], failedTime.millisecondsSinceEpoch);
+
+    clock.set(retryTime);
+    await queue.retryDeadLetter('w1');
+
+    final pendingRows = db.select(
+      'SELECT created_at FROM pending_writes WHERE id = ?',
+      ['w1'],
+    );
+    expect(pendingRows.single['created_at'], retryTime.millisecondsSinceEpoch);
+  });
 }

@@ -11,6 +11,9 @@ jobs:
   release:
     name: release (${{ github.event.release.tag_name }})
     runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.tag.outputs.app }}
+      is_app: ${{ steps.tag.outputs.is_app }}
     # UID 1001:GID 0 matches the GitHub-hosted runner's ownership of
     # $GITHUB_WORKSPACE (uid 1001); T8 makes the image's /opt/flutter,
     # Android SDK dir, and appuser (uid 1000) home group-0 writable, so
@@ -40,13 +43,14 @@ jobs:
       - name: Mark workspace safe for git (container runs as non-checkout UID)
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Parse and validate release tag (<app>/vX.Y.Z)
+      - name: Parse and validate release tag (<app_or_core>/vX.Y.Z)
         id: tag
-        # Each app releases, versions, and branches independently — the
-        # release tag names exactly one app and this job builds only that
-        # app (no matrix). RELEASE_TAG is passed via env, never
-        # interpolated directly into the script, since a release tag name
-        # is attacker-influenced input.
+        # Each app (and core shared libraries) releases, versions, and branches
+        # independently — the release tag names either `core` (shared-library
+        # release; skips Android AAB build/upload) or one app (builds only that
+        # app; no matrix). RELEASE_TAG is passed via env, never interpolated
+        # directly into the script, since a release tag name is
+        # attacker-influenced input.
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -54,14 +58,21 @@ jobs:
           tag="$RELEASE_TAG"
 
           # Known apps — add new apps here as they're scaffolded.
-          # docs/RELEASE.md).
-          known_apps="penguin_reference penguincloud gazer"
+          # (see docs/RELEASE.md)
+          known_apps="penguin_reference penguincloud gazer elder elder_support waddles ruffled nest_drive tobogganing tobogganing_connect tobogganing_squawk waddleai_chat"
 
           if [[ ! "$tag" =~ ^([^/]+)/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "release-android: FAIL - tag '$tag' does not match '<app>/vX.Y.Z'" >&2
+            echo "release-android: FAIL - tag '$tag' does not match '<app_or_core>/vX.Y.Z'" >&2
             exit 1
           fi
           app="${BASH_REMATCH[1]}"
+
+          if [ "$app" = "core" ]; then
+            echo "release-android: tag '$tag' is a core shared-library release — skipping Android AAB build"
+            echo "app=core" >> "$GITHUB_OUTPUT"
+            echo "is_app=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           known=0
           for a in $known_apps; do
@@ -71,14 +82,16 @@ jobs:
             fi
           done
           if [ "$known" -ne 1 ]; then
-            echo "release-android: FAIL - tag '$tag' names unknown app '$app' (known: $known_apps)" >&2
+            echo "release-android: FAIL - tag '$tag' names unknown app '$app' (known: $known_apps; or 'core')" >&2
             exit 1
           fi
 
           echo "release-android: tag '$tag' -> app '$app'"
           echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "is_app=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify required secrets are present
+        if: steps.tag.outputs.is_app == 'true'
         run: |
           set -euo pipefail
           missing=""
@@ -94,6 +107,7 @@ jobs:
           echo "release-android: all required secrets present"
 
       - name: Decode signing keystore
+        if: steps.tag.outputs.is_app == 'true'
         env:
           APP: ${{ steps.tag.outputs.app }}
         run: |
@@ -103,10 +117,12 @@ jobs:
           echo "PENGUIN_ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
 
       - name: Build signed App Bundle (prod flavor)
+        if: steps.tag.outputs.is_app == 'true'
         working-directory: apps/${{ steps.tag.outputs.app }}
         run: flutter build appbundle --release --flavor prod --dart-define-from-file=env/prod.json --obfuscate --split-debug-info=build/symbols
 
       - name: Locate build output
+        if: steps.tag.outputs.is_app == 'true'
         id: artifact
         working-directory: apps/${{ steps.tag.outputs.app }}
         env:
@@ -121,6 +137,7 @@ jobs:
           echo "path=apps/${APP}/$aab_path" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
+        if: steps.tag.outputs.is_app == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.tag.outputs.app }}-release-aab
@@ -128,6 +145,7 @@ jobs:
           retention-days: 90
 
       - name: Attach App Bundle to GitHub release
+        if: steps.tag.outputs.is_app == 'true'
         # zizmor: ignore[superfluous-actions] -- Appendix A pins this action for
         # release-asset upload; `gh release upload` would be an unpinned-tool
         # equivalent with no SHA to pin against.
@@ -136,7 +154,7 @@ jobs:
           files: ${{ steps.artifact.outputs.path }}
 
       - name: Upload to Play Store (internal track)
-        if: github.event.action == 'prereleased'
+        if: steps.tag.outputs.is_app == 'true' && github.event.action == 'prereleased'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PENGUIN_PLAY_SERVICE_ACCOUNT_JSON }}
@@ -146,7 +164,7 @@ jobs:
           status: completed
 
       - name: Upload to Play Store (production track)
-        if: github.event.action == 'released'
+        if: steps.tag.outputs.is_app == 'true' && github.event.action == 'released'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PENGUIN_PLAY_SERVICE_ACCOUNT_JSON }}
