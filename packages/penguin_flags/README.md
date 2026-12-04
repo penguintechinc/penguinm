@@ -17,8 +17,11 @@ crash. See spec §4.6, `critical-rules.md` Feature Flags & License Tiers.
 
 ## Additions beyond spec §4.6
 
-- `flagChangesProvider` (`lib/src/providers.dart`) — a `StreamProvider<void>`
-  over `FeatureFlags.changes`, not shown in the spec's class snippet.
-  `FeatureGate` needs a Riverpod provider to `ref.watch` (rather than
-  `ref.listen`, which does not trigger a widget rebuild) so it reacts to
-  `FeatureFlags.refresh()` changing flags or tier.
+- `flagRevisionProvider` (`lib/src/providers.dart`) — a `StreamProvider<int>`
+  mapping each [FeatureFlags.changes] emission to a monotonically increasing
+  integer so `FeatureGate` and `flagProvider` rebuild on every
+  `FeatureFlags.refresh()` (including 2nd+ refreshes, where
+  `StreamProvider<void>`'s `AsyncData(null) == AsyncData(null)` equality
+  suppresses notifications).
+- `flagChangesProvider` (`lib/src/providers.dart`) — retained
+  `StreamProvider<void>` over `FeatureFlags.changes` for backward compatibility.

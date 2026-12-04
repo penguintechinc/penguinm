@@ -19,6 +19,8 @@ jobs:
         app:
           - penguin_reference
           - penguincloud
+          - elder
+          - waddles
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +38,13 @@ jobs:
         with:
           flutter-version: 3.44.8
           channel: stable
+
+      - name: Bootstrap workspace
+        run: |
+          set -euo pipefail
+          dart pub get
+          dart pub global activate melos 8.7.0
+          dart pub global run melos bootstrap
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
@@ -57,4 +66,4 @@ jobs:
           target: google_apis
           arch: x86_64
           working-directory: apps/${{ matrix.app }}
-          script: flutter test integration_test/
+          script: flutter test --flavor dev --dart-define-from-file=env/dev.json integration_test/

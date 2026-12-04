@@ -12,9 +12,17 @@ class FakeSessionStore extends SessionStore {
   Session? _stored;
   Completer<void>? _pendingSave;
   Completer<void>? _pendingLoad;
+  int _clearCallCount = 0;
+  int _saveCallCount = 0;
 
   /// The session currently held, for test assertions.
   Session? get stored => _stored;
+
+  /// Number of [clear] calls observed so far.
+  int get clearCallCount => _clearCallCount;
+
+  /// Number of [save] calls observed so far.
+  int get saveCallCount => _saveCallCount;
 
   /// Makes the *next* [save] call suspend until the returned [Completer]
   /// is completed — used to force a TOCTOU window between `state = ...`
@@ -52,6 +60,7 @@ class FakeSessionStore extends SessionStore {
 
   @override
   Future<void> save(Session session) async {
+    _saveCallCount++;
     final pending = _pendingSave;
     _pendingSave = null;
     if (pending != null) {
@@ -62,6 +71,7 @@ class FakeSessionStore extends SessionStore {
 
   @override
   Future<void> clear() async {
+    _clearCallCount++;
     _stored = null;
   }
 }

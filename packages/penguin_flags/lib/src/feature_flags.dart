@@ -39,7 +39,8 @@ class FeatureFlags {
   DateTime? _lastRefreshed;
 
   /// Emits an event whenever a successful [refresh] changes flags or tier;
-  /// [FeatureGate] watches this (via `flagChangesProvider`) to rebuild.
+  /// `FeatureGate` and `flagProvider` watch this (via `flagRevisionProvider`)
+  /// to rebuild.
   Stream<void> get changes => _changesController.stream;
 
   /// When flags/tier were last successfully refreshed from the network;
@@ -104,6 +105,24 @@ class FeatureFlags {
     return false;
   }
 
+  /// True when the opt-out core mechanism controlled by [disableKey] is
+  /// enabled: an unseen flag or `false` returns `true` (mechanism enabled),
+  /// while `true` returns `false` (mechanism disabled so callers fall back
+  /// to the legacy path).
+  ///
+  /// [disableKey] must be prefixed with `${_config.productKey}.disable-` —
+  /// an assertion enforces this in debug/test builds; release builds treat
+  /// an absent key as unseen (`true`).
+  bool isMechanismEnabled(String disableKey) {
+    final prefix = '${_config.productKey}.disable-';
+    assert(
+      disableKey.startsWith(prefix),
+      'Disable flag key must start with $prefix',
+    );
+
+    return !isEnabled(disableKey);
+  }
+
   /// Manually triggers a refresh for [distinctId] (defaults to `'system'`
   /// when omitted); useful for a pull-to-refresh action or tests. Never
   /// throws — see [_refreshInternal].
@@ -115,15 +134,16 @@ class FeatureFlags {
   /// independently — each source commits its own in-memory state on
   /// success regardless of whether the other source failed, so a
   /// PostHog-only or license-only outage never discards the half that
-  /// succeeded. Whenever at least one source succeeded, the combined
-  /// state (fresh value from the source that succeeded, last-known value
-  /// from the one that didn't) is persisted to [_cache] once,
-  /// [_lastRefreshed] advances, and [changes] emits. If both fail, nothing
-  /// is written and [_lastRefreshed] does not advance — graceful
-  /// degradation on the existing cache. Any thrown exception — as opposed
-  /// to a [Result.err] returned normally — aborts the whole refresh,
-  /// leaving the existing cache/[_lastRefreshed] untouched; either failure
-  /// mode is logged at WARN.
+  /// succeeded. On a bypass domain (`_config.bypassDomain`), the license
+  /// fetch is skipped and the tier is set to [LicenseTier.enterprise].
+  /// Whenever at least one source succeeded, the combined state (fresh value
+  /// from the source that succeeded, last-known value from the one that
+  /// didn't) is persisted to [_cache] once, [_lastRefreshed] advances, and
+  /// [changes] emits. If both fail, nothing is written and [_lastRefreshed]
+  /// does not advance — graceful degradation on the existing cache. Any
+  /// thrown exception — as opposed to a [Result.err] returned normally —
+  /// aborts the whole refresh, leaving the existing cache/[_lastRefreshed]
+  /// untouched; either failure mode is logged at WARN.
   Future<void> _refreshInternal(String distinctId) async {
     try {
       var anySucceeded = false;
@@ -139,16 +159,21 @@ class FeatureFlags {
         }
       }
 
-      final licenseResult = await _license.fetch(
-        productKey: _config.productKey,
-        installationId: distinctId,
-      );
-
-      if (licenseResult.isOk) {
-        _cachedTier = licenseResult.valueOrNull!.tier;
+      if (_config.bypassDomain) {
+        _cachedTier = LicenseTier.enterprise;
         anySucceeded = true;
       } else {
-        _log.log(LogLevel.warn, 'Failed to fetch license');
+        final licenseResult = await _license.fetch(
+          productKey: _config.productKey,
+          installationId: distinctId,
+        );
+
+        if (licenseResult.isOk) {
+          _cachedTier = licenseResult.valueOrNull!.tier;
+          anySucceeded = true;
+        } else {
+          _log.log(LogLevel.warn, 'Failed to fetch license');
+        }
       }
 
       if (anySucceeded) {

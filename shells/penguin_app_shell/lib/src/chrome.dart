@@ -27,6 +27,7 @@ class AppChrome extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isNonProd = manifest.config.environment != PenguinEnvironment.prod;
+    final displayName = manifest.brand.displayName ?? manifest.appName;
     return Column(
       children: [
         const ConnectivityBanner(),
@@ -34,7 +35,7 @@ class AppChrome extends ConsumerWidget {
         _UpdatePromptSlot(manifest: manifest),
         if (isNonProd)
           ConsoleVersion(
-            appName: manifest.appName,
+            appName: displayName,
             version: manifest.appVersion,
             environment: manifest.config.environment.name,
           ),
@@ -77,6 +78,7 @@ class DeadLetterNotice extends ConsumerStatefulWidget {
 
 class _DeadLetterNoticeState extends ConsumerState<DeadLetterNotice> {
   List<PendingWrite> _backlog = const [];
+  final Set<String> _resolvedIds = <String>{};
   StreamSubscription<PendingWrite>? _subscription;
 
   @override
@@ -85,11 +87,37 @@ class _DeadLetterNoticeState extends ConsumerState<DeadLetterNotice> {
     final queue = ref.read(syncQueueProvider);
     unawaited(
       queue.deadLetterBacklog().then((backlog) {
-        if (mounted) setState(() => _backlog = backlog);
+        if (!mounted) return;
+        setState(() {
+          final merged = <String, PendingWrite>{};
+          for (final item in backlog) {
+            if (!_resolvedIds.contains(item.id)) {
+              merged[item.id] = item;
+            }
+          }
+          for (final item in _backlog) {
+            if (!_resolvedIds.contains(item.id)) {
+              merged.putIfAbsent(item.id, () => item);
+            }
+          }
+          _backlog = merged.values.toList();
+        });
       }),
     );
     _subscription = queue.deadLetters.listen((write) {
-      if (mounted) setState(() => _backlog = [..._backlog, write]);
+      if (!mounted) return;
+      setState(() {
+        _resolvedIds.remove(write.id);
+        final existingIndex = _backlog.indexWhere((w) => w.id == write.id);
+        if (existingIndex >= 0) {
+          _backlog = [
+            for (var i = 0; i < _backlog.length; i++)
+              if (i == existingIndex) write else _backlog[i],
+          ];
+        } else {
+          _backlog = [..._backlog, write];
+        }
+      });
     });
   }
 
@@ -105,7 +133,10 @@ class _DeadLetterNoticeState extends ConsumerState<DeadLetterNotice> {
   ) async {
     await action(id);
     if (!mounted) return;
-    setState(() => _backlog = _backlog.where((w) => w.id != id).toList());
+    setState(() {
+      _resolvedIds.add(id);
+      _backlog = _backlog.where((w) => w.id != id).toList();
+    });
   }
 
   @override

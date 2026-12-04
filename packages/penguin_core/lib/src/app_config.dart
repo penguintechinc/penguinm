@@ -1,5 +1,11 @@
 import 'environment.dart';
 
+String? _nonEmpty(Map<String, String> env, String key) {
+  final value = env[key]?.trim();
+  if (value == null || value.isEmpty) return null;
+  return value;
+}
+
 /// Immutable runtime configuration for a penguinm app: product identity,
 /// API/telemetry/license endpoints, and the deployment [PenguinEnvironment].
 /// Built once at startup via [AppConfig.fromEnvironment] from
@@ -13,7 +19,7 @@ class AppConfig {
     required this.environment,
     required this.apiBaseUrl,
     this.otlpEndpoint,
-    this.otlpProtocol = 'http/json',
+    this.otlpProtocol = _defaultOtlpProtocol,
     this.otlpHeaders = const {},
     this.posthogHost,
     this.posthogProjectKey,
@@ -21,28 +27,50 @@ class AppConfig {
     this.extra = const <String, String>{},
   });
 
+  static const String _defaultEnv = 'prealpha';
+  static const String _defaultOtlpProtocol = 'http/json';
+  static const String _defaultLicenseServerUrl =
+      'https://license.penguintech.io';
+
+  static const List<String> _sharedBypassDomains = [
+    'penguincloud.io',
+    'penguintech.cloud',
+  ];
+
+  static const Map<String, List<String>> _productBypassDomains = {
+    'waddlebot': ['waddles.app', 'waddlebot.app'],
+    'elder': ['elderrms.app', 'elder.app'],
+    'nest': ['nestdata.app'],
+    'tobogganing': ['tobogganing.app'],
+    'squawk': ['squawkmgr.app'],
+    'waddleai': ['waddleai.app'],
+    'skauswatch': ['skauswatch.app'],
+    'current': ['currenturl.app'],
+  };
+
   /// Parses configuration from a map of environment strings; throws
-  /// [ArgumentError] when `API_BASE_URL` is missing. All other keys are
-  /// optional; empty strings for optional keys collapse to null or default
-  /// values.
+  /// [ArgumentError] when `API_BASE_URL` is missing or empty. All other keys
+  /// are optional; missing, empty, or whitespace-only strings for optional
+  /// keys collapse to null or default values.
   factory AppConfig.fromMap(
     Map<String, String> env, {
     required String productKey,
     required String appVersion,
   }) {
-    final apiBaseUrlValue = env['API_BASE_URL'] ?? '';
-    if (apiBaseUrlValue.isEmpty) {
+    final apiBaseUrlValue = _nonEmpty(env, 'API_BASE_URL');
+    if (apiBaseUrlValue == null) {
       throw ArgumentError('API_BASE_URL must be provided');
     }
 
-    final envName = env['PENGUIN_ENV'] ?? 'prealpha';
-    final otlpEndpointValue = env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? '';
-    final otlpProtocolValue = env['OTEL_EXPORTER_OTLP_PROTOCOL'] ?? 'http/json';
-    final otlpHeadersValue = env['OTEL_EXPORTER_OTLP_HEADERS'] ?? '';
-    final posthogHostValue = env['POSTHOG_HOST'] ?? '';
-    final posthogProjectKeyValue = env['POSTHOG_PROJECT_KEY'] ?? '';
+    final envName = _nonEmpty(env, 'PENGUIN_ENV') ?? _defaultEnv;
+    final otlpEndpointValue = _nonEmpty(env, 'OTEL_EXPORTER_OTLP_ENDPOINT');
+    final otlpProtocolValue =
+        _nonEmpty(env, 'OTEL_EXPORTER_OTLP_PROTOCOL') ?? _defaultOtlpProtocol;
+    final otlpHeadersValue = _nonEmpty(env, 'OTEL_EXPORTER_OTLP_HEADERS') ?? '';
+    final posthogHostValue = _nonEmpty(env, 'POSTHOG_HOST');
+    final posthogProjectKeyValue = _nonEmpty(env, 'POSTHOG_PROJECT_KEY');
     final licenseServerUrlValue =
-        env['LICENSE_SERVER_URL'] ?? 'https://license.penguintech.io';
+        _nonEmpty(env, 'LICENSE_SERVER_URL') ?? _defaultLicenseServerUrl;
 
     Uri? apiBaseUrl;
     try {
@@ -55,7 +83,7 @@ class AppConfig {
     }
 
     Uri? otlpEndpoint;
-    if (otlpEndpointValue.isNotEmpty) {
+    if (otlpEndpointValue != null) {
       try {
         otlpEndpoint = Uri.parse(otlpEndpointValue);
       } catch (e) {
@@ -71,10 +99,8 @@ class AppConfig {
       otlpEndpoint: otlpEndpoint,
       otlpProtocol: otlpProtocolValue,
       otlpHeaders: parseOtlpHeaders(otlpHeadersValue),
-      posthogHost: posthogHostValue.isEmpty ? null : posthogHostValue,
-      posthogProjectKey: posthogProjectKeyValue.isEmpty
-          ? null
-          : posthogProjectKeyValue,
+      posthogHost: posthogHostValue,
+      posthogProjectKey: posthogProjectKeyValue,
       licenseServerUrl: licenseServerUrlValue,
     );
   }
@@ -92,12 +118,16 @@ class AppConfig {
   }) {
     final env = <String, String>{
       'API_BASE_URL': const String.fromEnvironment('API_BASE_URL'),
-      'PENGUIN_ENV': const String.fromEnvironment('PENGUIN_ENV'),
+      'PENGUIN_ENV': const String.fromEnvironment(
+        'PENGUIN_ENV',
+        defaultValue: _defaultEnv,
+      ),
       'OTEL_EXPORTER_OTLP_ENDPOINT': const String.fromEnvironment(
         'OTEL_EXPORTER_OTLP_ENDPOINT',
       ),
       'OTEL_EXPORTER_OTLP_PROTOCOL': const String.fromEnvironment(
         'OTEL_EXPORTER_OTLP_PROTOCOL',
+        defaultValue: _defaultOtlpProtocol,
       ),
       'OTEL_EXPORTER_OTLP_HEADERS': const String.fromEnvironment(
         'OTEL_EXPORTER_OTLP_HEADERS',
@@ -106,7 +136,10 @@ class AppConfig {
       'POSTHOG_PROJECT_KEY': const String.fromEnvironment(
         'POSTHOG_PROJECT_KEY',
       ),
-      'LICENSE_SERVER_URL': const String.fromEnvironment('LICENSE_SERVER_URL'),
+      'LICENSE_SERVER_URL': const String.fromEnvironment(
+        'LICENSE_SERVER_URL',
+        defaultValue: _defaultLicenseServerUrl,
+      ),
     };
     return AppConfig.fromMap(
       env,
@@ -153,16 +186,22 @@ class AppConfig {
   final Map<String, String> extra;
 
   /// True when [apiBaseUrl]'s host is a license-bypass domain
-  /// (`penguincloud.io`, `penguintech.cloud`, or `<productKey>.app`) —
-  /// these builds skip license entitlement checks entirely.
+  /// (`penguincloud.io`, `penguintech.cloud`, or a canonical product domain /
+  /// `<productKey>.app` fallback) — these builds skip license entitlement
+  /// checks entirely.
   bool get isLicenseBypassDomain {
     final host = apiBaseUrl.host.toLowerCase();
-    return host == 'penguincloud.io' ||
-        host.endsWith('.penguincloud.io') ||
-        host == 'penguintech.cloud' ||
-        host.endsWith('.penguintech.cloud') ||
-        host == '$productKey.app' ||
-        host.endsWith('.$productKey.app');
+    if (host.isEmpty) return false;
+    final normalizedKey = productKey.trim().toLowerCase();
+    final productDomains =
+        _productBypassDomains[normalizedKey] ??
+        (normalizedKey.isEmpty ? const <String>[] : ['$normalizedKey.app']);
+    for (final domain in [..._sharedBypassDomains, ...productDomains]) {
+      if (host == domain || host.endsWith('.$domain')) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Returns a copy with the given fields replaced; used to apply a

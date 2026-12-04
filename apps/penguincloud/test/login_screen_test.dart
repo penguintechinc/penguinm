@@ -23,10 +23,12 @@ AppManifest _manifest() => AppManifest(
 );
 
 Widget _buildTestWidget() {
+  final manifest = _manifest();
   return ProviderScope(
+    overrides: [initialAppConfigProvider.overrideWithValue(manifest.config)],
     child: MaterialApp(
       theme: PenguinTheme.dark(),
-      home: PenguinCloudLoginScreen(manifest: _manifest()),
+      home: PenguinCloudLoginScreen(manifest: manifest),
     ),
   );
 }

@@ -5,20 +5,33 @@ import 'auth_state.dart';
 /// For use with [GoRouter.redirect]. Returns the redirect path or null to
 /// proceed normally.
 ///
-/// - If unauthenticated/expired and accessing a protected route → redirect to [loginPath]
-/// - If authenticated and accessing login → redirect to [homePath]
-/// - Otherwise, allow the navigation to proceed (null)
+/// - If [state] is [Unknown] (startup session load still in flight) → return
+///   `null` so startup finishes without login flicker or losing deep links
+/// - If unauthenticated/expired and accessing a protected route (not
+///   [loginPath] and not matching [publicPaths]) → redirect to [loginPath]
+/// - If authenticated and accessing [loginPath] → redirect to [homePath]
+/// - Otherwise, allow the navigation to proceed (`null`)
 String? authRedirect(
   AuthState state,
   GoRouterState routeState, {
   required String loginPath,
   required String homePath,
+  Set<String> publicPaths = const <String>{},
 }) {
-  final isAuthenticated = state is Authenticated;
-  final isLoggingIn = routeState.uri.path == loginPath;
+  if (state is Unknown) {
+    // Wait for initial session load so startup doesn't flicker to login or
+    // drop an incoming deep link.
+    return null;
+  }
 
-  if (!isAuthenticated && !isLoggingIn) {
-    // Unauthenticated and not already on login → go to login.
+  final currentPath = routeState.uri.path;
+  final isAuthenticated = state is Authenticated;
+  final isLoggingIn = currentPath == loginPath;
+
+  if (!isAuthenticated &&
+      !isLoggingIn &&
+      !_isPublicPath(currentPath, publicPaths)) {
+    // Unauthenticated and not on login or an exempted public route → login.
     return loginPath;
   }
 
@@ -28,4 +41,20 @@ String? authRedirect(
   }
 
   return null; // Proceed normally.
+}
+
+bool _isPublicPath(String currentPath, Set<String> publicPaths) {
+  for (final rawPublic in publicPaths) {
+    if (rawPublic.isEmpty) continue;
+    final trimmed = rawPublic.replaceFirst(RegExp(r'/+$'), '');
+    if (trimmed.isEmpty) {
+      // Root path '/' matches exact '/' only so it doesn't exempt every route.
+      if (currentPath == '/') return true;
+      continue;
+    }
+    if (currentPath == trimmed || currentPath.startsWith('$trimmed/')) {
+      return true;
+    }
+  }
+  return false;
 }

@@ -82,6 +82,15 @@ void main() {
         ),
       );
     });
+
+    test('close forwards to inner client', () {
+      final inner = ScriptedClientBuilder().build();
+      final client = TraceClient(inner: inner);
+
+      expect(inner.closed, isFalse);
+      client.close();
+      expect(inner.closed, isTrue);
+    });
   });
 }
 

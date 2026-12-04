@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:penguin_core/penguin_core.dart';
 
 import 'auth_backend.dart';
 import 'auth_controller.dart';
@@ -19,7 +20,9 @@ final authBackendProvider = Provider<AuthBackend>(
 /// Persists sessions in secure storage; overridden with a fake store in
 /// tests so [AuthController] never touches the platform secure-storage
 /// channel.
-final sessionStoreProvider = Provider<SessionStore>((_) => SessionStore());
+final sessionStoreProvider = Provider<SessionStore>(
+  (ref) => SessionStore(log: ref.watch(loggerProvider)),
+);
 
 /// Creates the [Timer] backing [AuthController]'s scheduled refresh;
 /// overridden with a fake factory in tests so refresh scheduling is

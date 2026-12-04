@@ -1,3 +1,5 @@
+import 'dart:async' show StreamSubscription, unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +12,7 @@ import 'package:penguin_ui/penguin_ui.dart';
 
 import 'app_manifest.dart';
 import 'default_login.dart';
+import 'feature_module.dart';
 
 /// go_router `NavigatorObserver` recording `app.route.load.duration` (a
 /// histogram keyed by route TEMPLATE, never a concrete id — go_router sets
@@ -75,19 +78,47 @@ class AuthRefreshListenable extends ChangeNotifier {
   }
 }
 
+/// Notifies go_router's `refreshListenable` whenever `FeatureFlags.changes`
+/// emits, so flagged route gating re-evaluates `redirect` in place without
+/// reconstructing `GoRouter` or resetting the navigation stack.
+class FlagRefreshListenable extends ChangeNotifier {
+  /// Subscribes to [ref]'s `featureFlagsProvider` `changes` stream.
+  FlagRefreshListenable(Ref ref) {
+    _subscription = ref.read(featureFlagsProvider).changes.listen((_) {
+      notifyListeners();
+    });
+  }
+
+  late final StreamSubscription<void> _subscription;
+
+  @override
+  void dispose() {
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
+}
+
 /// Renders the shared chrome scaffold (`ResponsiveScaffold`) around a
-/// `ShellRoute`'s matched child, wiring its `destinations` to `context.go`.
-class AppShellScaffold extends StatelessWidget {
-  /// Creates the shell scaffold for the given [destinations], highlighting
-  /// [currentPath] and rendering [child] as the body.
+/// `ShellRoute`'s matched child, wiring its visible destinations to
+/// `context.go`. When [features] is provided, watches `flagRevisionProvider`
+/// so visible destinations update live on flag refresh; highlights the
+/// active tab via longest-prefix match so sub-routes such as `/tickets/42`
+/// keep `/tickets` selected.
+class AppShellScaffold extends ConsumerWidget {
+  /// Creates the shell scaffold for [features] (or explicit [destinations]),
+  /// highlighting [currentPath] and rendering [child] as the body.
   const AppShellScaffold({
-    required this.destinations,
     required this.currentPath,
     required this.child,
+    this.features,
+    this.destinations = const [],
     super.key,
   });
 
-  /// Navigation destinations contributed by every enabled module.
+  /// Feature modules whose currently-enabled destinations are displayed.
+  final List<FeatureModule>? features;
+
+  /// Explicit fallback destinations used when [features] is null.
   final List<NavigationDestinationSpec> destinations;
 
   /// The currently matched route path, used to highlight the active
@@ -98,46 +129,90 @@ class AppShellScaffold extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    if (destinations.isEmpty) return child;
-    final selectedIndex = destinations.indexWhere(
-      (d) => d.route == currentPath,
-    );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final visibleDestinations = _resolveDestinations(ref);
+    if (visibleDestinations.isEmpty) return child;
+    final selectedIndex = _longestPrefixMatch(visibleDestinations, currentPath);
     return ResponsiveScaffold(
-      destinations: destinations,
+      destinations: visibleDestinations,
       selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
-      onSelect: (index) => GoRouter.of(context).go(destinations[index].route),
+      onSelect: (index) =>
+          GoRouter.of(context).go(visibleDestinations[index].route),
       body: child,
     );
   }
+
+  List<NavigationDestinationSpec> _resolveDestinations(WidgetRef ref) {
+    final modules = features;
+    if (modules == null) return destinations;
+    ref.watch(flagRevisionProvider);
+    final flags = ref.watch(featureFlagsProvider);
+    return [
+      for (final module in modules)
+        if (module.flagKey == null || flags.isEnabled(module.flagKey!))
+          ...module.destinations,
+    ];
+  }
+
+  static int _longestPrefixMatch(
+    List<NavigationDestinationSpec> destinations,
+    String currentPath,
+  ) {
+    var bestIndex = -1;
+    var bestLength = -1;
+    for (var i = 0; i < destinations.length; i++) {
+      final route = destinations[i].route;
+      final matches =
+          currentPath == route ||
+          (route != '/' && currentPath.startsWith('$route/'));
+      if (matches && route.length > bestLength) {
+        bestLength = route.length;
+        bestIndex = i;
+      }
+    }
+    return bestIndex;
+  }
 }
 
-/// Builds the `GoRouter` for [manifest]: a top-level login route outside
-/// the shell, and a `ShellRoute` wrapping every route contributed by a
-/// module whose `flagKey` is enabled or null (R35) — re-evaluated whenever
-/// `FeatureFlags.changes` fires, since [ref] is watched here (a Riverpod
-/// provider rebuilding this function produces a fresh router with the
-/// updated route set). A module whose flag is off contributes neither
-/// routes nor a destination — navigating to its path renders the
-/// `errorBuilder`'s not-found page.
-GoRouter buildGoRouter(Ref ref, AppManifest manifest) {
-  ref.watch(flagChangesProvider);
-  final enabledModules = manifest.features.where((module) {
-    final key = module.flagKey;
-    return key == null || ref.watch(flagProvider(key));
-  }).toList();
+void _collectRouteFlagKeys(
+  Iterable<RouteBase> routes,
+  String flagKey,
+  Map<RouteBase, String> out,
+) {
+  for (final route in routes) {
+    out[route] = flagKey;
+    _collectRouteFlagKeys(route.routes, flagKey, out);
+    if (route is StatefulShellRoute) {
+      for (final branch in route.branches) {
+        _collectRouteFlagKeys(branch.routes, flagKey, out);
+      }
+    }
+  }
+}
 
-  final moduleRoutes = <RouteBase>[
-    for (final module in enabledModules) ...module.routes(ref),
-  ];
-  final destinations = <NavigationDestinationSpec>[
-    for (final module in enabledModules) ...module.destinations,
-  ];
+/// Builds the `GoRouter` for [manifest] once: a top-level login route outside
+/// the shell, and a `ShellRoute` registering every module route once.
+/// Flagged module routes (`flagKey != null`) are gated in `redirect` (sending
+/// disabled routes to `manifest.homeRoute`, guarded against redirect loops),
+/// and `AuthRefreshListenable` + `FlagRefreshListenable` trigger redirect
+/// re-evaluation in place without rebuilding the `GoRouter` instance.
+GoRouter buildGoRouter(Ref ref, AppManifest manifest) {
+  final routeFlagKeys = <RouteBase, String>{};
+  final moduleRoutes = <RouteBase>[];
+  for (final module in manifest.features) {
+    final routes = module.routes(ref);
+    moduleRoutes.addAll(routes);
+    final key = module.flagKey;
+    if (key != null) {
+      _collectRouteFlagKeys(routes, key, routeFlagKeys);
+    }
+  }
 
   final metrics = ref.watch(metricsSinkProvider);
   final traces = ref.watch(traceSinkProvider);
-  final refreshListenable = AuthRefreshListenable(ref);
-  ref.onDispose(refreshListenable.dispose);
+  final authListenable = AuthRefreshListenable(ref);
+  final flagListenable = FlagRefreshListenable(ref);
+  final refreshListenable = Listenable.merge([authListenable, flagListenable]);
 
   final router = GoRouter(
     initialLocation: manifest.homeRoute,
@@ -145,12 +220,25 @@ GoRouter buildGoRouter(Ref ref, AppManifest manifest) {
     observers: [RouteMetricsObserver(metrics: metrics, traces: traces)],
     redirect: (context, state) {
       final authState = ref.read(authControllerProvider);
-      return authRedirect(
+      final authTarget = authRedirect(
         authState,
         state,
         loginPath: manifest.loginRoute,
         homePath: manifest.homeRoute,
       );
+      if (authTarget != null) return authTarget;
+
+      if (authState is Unknown) return null;
+
+      final matchedRoute = state.topRoute;
+      final flagKey = matchedRoute == null ? null : routeFlagKeys[matchedRoute];
+      if (flagKey != null &&
+          !ref.read(featureFlagsProvider).isEnabled(flagKey)) {
+        if (state.uri.path != manifest.homeRoute) {
+          return manifest.homeRoute;
+        }
+      }
+      return null;
     },
     // A dedicated not-found body rather than `ErrorView` — that widget's
     // `messageForFailure` renders a fixed, generic message per `Failure`
@@ -167,22 +255,34 @@ GoRouter buildGoRouter(Ref ref, AppManifest manifest) {
               buildLoginScreen(context, ref, manifest),
         ),
       ),
-      // `ShellRoute` asserts its `routes` are non-empty, so when every
-      // module is currently flag-gated off there is no shell route at
-      // all — any module path simply falls through to `errorBuilder`'s
-      // not-found page, exactly as if the route never existed.
+      // `ShellRoute` asserts its `routes` are non-empty, so when the
+      // manifest registers no module routes there is no shell route at all.
+      // Gate mounting on Authenticated so pre-auth frames (Unknown/
+      // Unauthenticated) never instantiate module screens or fire API fetches.
       if (moduleRoutes.isNotEmpty)
         ShellRoute(
-          builder: (context, state, child) => AppShellScaffold(
-            destinations: destinations,
-            currentPath: state.uri.path,
-            child: child,
+          builder: (context, state, child) => Consumer(
+            builder: (context, ref, _) {
+              final authState = ref.watch(authControllerProvider);
+              if (authState is! Authenticated) {
+                return const Scaffold(body: LoadingView());
+              }
+              return AppShellScaffold(
+                features: manifest.features,
+                currentPath: state.uri.path,
+                child: child,
+              );
+            },
           ),
           routes: moduleRoutes,
         ),
       ...manifest.extraRoutes,
     ],
   );
-  ref.onDispose(router.dispose);
+  ref.onDispose(() {
+    router.dispose();
+    authListenable.dispose();
+    flagListenable.dispose();
+  });
   return router;
 }

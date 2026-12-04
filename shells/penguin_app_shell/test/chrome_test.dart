@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_libs/flutter_libs.dart' show ConsoleVersion;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +11,7 @@ import 'package:penguin_auth/penguin_auth.dart' show AuthConfig;
 import 'package:penguin_core/penguin_core.dart';
 import 'package:penguin_offline/penguin_offline.dart';
 import 'package:penguin_testing/penguin_testing.dart';
+import 'package:penguin_ui/penguin_ui.dart' show AppBrand;
 import 'package:penguin_update/penguin_update.dart';
 
 AppConfig _config() => AppConfig(
@@ -18,7 +22,10 @@ AppConfig _config() => AppConfig(
   licenseServerUrl: 'https://license.penguintech.io',
 );
 
-AppManifest _manifest({PenguinEnvironment? environment}) => AppManifest(
+AppManifest _manifest({
+  PenguinEnvironment? environment,
+  AppBrand brand = const AppBrand(),
+}) => AppManifest(
   productKey: 'product',
   appName: 'Test App',
   appVersion: '1.0.0',
@@ -33,11 +40,12 @@ AppManifest _manifest({PenguinEnvironment? environment}) => AppManifest(
         ),
   auth: const AuthConfig.password(),
   features: const [],
+  brand: brand,
 );
 
-SyncQueue _queueWithDeadLetter(
+(SyncQueue, OfflineDatabase) _queueWithDb(
   ScriptedHttpClient http, {
-  required int statusCode,
+  ConnectivityStatus initialConnectivity = ConnectivityStatus.online,
 }) {
   final db = OfflineDatabase.inMemory();
   addTearDown(db.close);
@@ -46,13 +54,37 @@ SyncQueue _queueWithDeadLetter(
     tokens: FakeTokenProvider(initialToken: 'tok'),
     inner: http,
   );
-  final connectivity = FakeConnectivityMonitor();
-  return SyncQueue(
+  final connectivity = FakeConnectivityMonitor(initialConnectivity);
+  final queue = SyncQueue(
     db: db,
     api: api,
     connectivity: connectivity,
     log: ConsoleLogger(),
   );
+  return (queue, db);
+}
+
+SyncQueue _queueWithDeadLetter(
+  ScriptedHttpClient http, {
+  ConnectivityStatus initialConnectivity = ConnectivityStatus.online,
+}) => _queueWithDb(http, initialConnectivity: initialConnectivity).$1;
+
+/// [SyncQueue] wrapper allowing tests to delay [deadLetterBacklog] with a
+/// [Completer] to deterministically exercise the `initState` backlog vs live
+/// stream race.
+class _RaceSyncQueue extends SyncQueue {
+  _RaceSyncQueue({
+    required super.db,
+    required super.api,
+    required super.connectivity,
+    required super.log,
+    required this.backlogCompleter,
+  });
+
+  final Completer<List<PendingWrite>> backlogCompleter;
+
+  @override
+  Future<List<PendingWrite>> deadLetterBacklog() => backlogCompleter.future;
 }
 
 void main() {
@@ -61,7 +93,7 @@ void main() {
       'wraps the router outlet with ConnectivityBanner and non-prod ConsoleVersion',
       (tester) async {
         final http = ScriptedHttpClient();
-        final queue = _queueWithDeadLetter(http, statusCode: 200);
+        final queue = _queueWithDeadLetter(http);
         addTearDown(queue.dispose);
         final overrides = <Override>[
           connectivityMonitorProvider.overrideWithValue(
@@ -77,19 +109,28 @@ void main() {
           ProviderScope(
             overrides: overrides,
             child: MaterialApp(
-              home: AppChrome(manifest: _manifest(), child: const Text('BODY')),
+              home: AppChrome(
+                manifest: _manifest(
+                  brand: const AppBrand(displayName: 'Branded App'),
+                ),
+                child: const Text('BODY'),
+              ),
             ),
           ),
         );
         await tester.pump();
 
         expect(find.text('BODY'), findsOneWidget);
+        final console = tester.widget<ConsoleVersion>(
+          find.byType(ConsoleVersion),
+        );
+        expect(console.appName, 'Branded App');
       },
     );
 
     testWidgets('omits the console version overlay in prod', (tester) async {
       final http = ScriptedHttpClient();
-      final queue = _queueWithDeadLetter(http, statusCode: 200);
+      final queue = _queueWithDeadLetter(http);
       addTearDown(queue.dispose);
       final overrides = <Override>[
         connectivityMonitorProvider.overrideWithValue(
@@ -115,6 +156,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('BODY'), findsOneWidget);
+      expect(find.byType(ConsoleVersion), findsNothing);
     });
   });
 
@@ -124,7 +166,7 @@ void main() {
       (tester) async {
         final http = ScriptedHttpClient()
           ..queueResponse(statusCode: 422, body: '{}');
-        final queue = _queueWithDeadLetter(http, statusCode: 422);
+        final queue = _queueWithDeadLetter(http);
         addTearDown(queue.dispose);
         await queue.enqueue(
           PendingWrite(
@@ -160,7 +202,23 @@ void main() {
     ) async {
       final http = ScriptedHttpClient()
         ..queueResponse(statusCode: 422, body: '{}');
-      final queue = _queueWithDeadLetter(http, statusCode: 422);
+      // Start offline after the initial manual drain so retryDeadLetter moves
+      // the row back onto pending_writes without immediately launching a
+      // background drain HTTP attempt.
+      final db = OfflineDatabase.inMemory();
+      addTearDown(db.close);
+      final api = PenguinApiClient(
+        config: _config(),
+        tokens: FakeTokenProvider(initialToken: 'tok'),
+        inner: http,
+      );
+      final connectivity = FakeConnectivityMonitor();
+      final queue = SyncQueue(
+        db: db,
+        api: api,
+        connectivity: connectivity,
+        log: ConsoleLogger(),
+      );
       addTearDown(queue.dispose);
       await queue.enqueue(
         PendingWrite(
@@ -171,6 +229,7 @@ void main() {
         ),
       );
       await queue.drain();
+      connectivity.setStatus(ConnectivityStatus.offline);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -185,13 +244,17 @@ void main() {
 
       expect(find.text("A change couldn't be saved"), findsNothing);
       expect(await queue.deadLetterBacklog(), isEmpty);
+      expect(
+        db.select('SELECT COUNT(*) AS c FROM pending_writes').first['c'],
+        1,
+      );
     });
 
     testWidgets('a new dead letter arriving via the stream is surfaced live', (
       tester,
     ) async {
       final http = ScriptedHttpClient();
-      final queue = _queueWithDeadLetter(http, statusCode: 200);
+      final queue = _queueWithDeadLetter(http);
       addTearDown(queue.dispose);
 
       await tester.pumpWidget(
@@ -218,9 +281,123 @@ void main() {
       expect(find.text("A change couldn't be saved"), findsOneWidget);
     });
 
+    testWidgets(
+      'merges backlog and live deadLetters stream by id without overwriting or duplicating',
+      (tester) async {
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
+        final http = ScriptedHttpClient()
+          ..queueResponse(statusCode: 422, body: '{}');
+        final api = PenguinApiClient(
+          config: _config(),
+          tokens: FakeTokenProvider(initialToken: 'tok'),
+          inner: http,
+        );
+        final connectivity = FakeConnectivityMonitor();
+        final backlogCompleter = Completer<List<PendingWrite>>();
+        final queue = _RaceSyncQueue(
+          db: db,
+          api: api,
+          connectivity: connectivity,
+          log: ConsoleLogger(),
+          backlogCompleter: backlogCompleter,
+        );
+        addTearDown(queue.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [syncQueueProvider.overrideWithValue(queue)],
+            child: const MaterialApp(home: DeadLetterNotice()),
+          ),
+        );
+        await tester.pump();
+
+        // While deadLetterBacklog() is still in flight, a new item (w2)
+        // arrives on deadLetters stream.
+        await queue.enqueue(
+          PendingWrite(
+            id: 'w2',
+            method: 'POST',
+            path: '/y',
+            createdAt: DateTime.now(),
+          ),
+        );
+        await queue.drain();
+        await tester.pumpAndSettle();
+        expect(find.text("A change couldn't be saved"), findsOneWidget);
+
+        // Now deadLetterBacklog() completes with both startup item w1 and the
+        // already-streamed w2 — merging by id keeps both without duplicating w2.
+        backlogCompleter.complete([
+          PendingWrite(
+            id: 'w1',
+            method: 'POST',
+            path: '/x',
+            createdAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          ),
+          PendingWrite(
+            id: 'w2',
+            method: 'POST',
+            path: '/y',
+            createdAt: DateTime.now(),
+          ),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(find.text("2 changes couldn't be saved"), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'deduplicates when a dead letter already in backlog is also emitted on stream',
+      (tester) async {
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
+        final http = ScriptedHttpClient()
+          ..queueResponse(statusCode: 422, body: '{}');
+        final api = PenguinApiClient(
+          config: _config(),
+          tokens: FakeTokenProvider(initialToken: 'tok'),
+          inner: http,
+        );
+        final connectivity = FakeConnectivityMonitor();
+        final write = PendingWrite(
+          id: 'w2',
+          method: 'POST',
+          path: '/y',
+          createdAt: DateTime.now(),
+        );
+        final backlogCompleter = Completer<List<PendingWrite>>()
+          ..complete([write]);
+        final queue = _RaceSyncQueue(
+          db: db,
+          api: api,
+          connectivity: connectivity,
+          log: ConsoleLogger(),
+          backlogCompleter: backlogCompleter,
+        );
+        addTearDown(queue.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [syncQueueProvider.overrideWithValue(queue)],
+            child: const MaterialApp(home: DeadLetterNotice()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text("A change couldn't be saved"), findsOneWidget);
+
+        // Stream emits the same id w2 -> replaces in place without duplicating.
+        await queue.enqueue(write);
+        await queue.drain();
+        await tester.pumpAndSettle();
+        expect(find.text("A change couldn't be saved"), findsOneWidget);
+      },
+    );
+
     testWidgets('renders nothing when the backlog is empty', (tester) async {
       final http = ScriptedHttpClient();
-      final queue = _queueWithDeadLetter(http, statusCode: 200);
+      final queue = _queueWithDeadLetter(http);
       addTearDown(queue.dispose);
 
       await tester.pumpWidget(
@@ -240,7 +417,7 @@ void main() {
       final http = ScriptedHttpClient()
         ..queueResponse(statusCode: 422, body: '{}')
         ..queueResponse(statusCode: 422, body: '{}');
-      final queue = _queueWithDeadLetter(http, statusCode: 422);
+      final queue = _queueWithDeadLetter(http);
       addTearDown(queue.dispose);
       await queue.enqueue(
         PendingWrite(

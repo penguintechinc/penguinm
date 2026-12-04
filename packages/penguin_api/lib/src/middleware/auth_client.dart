@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:penguin_core/penguin_core.dart';
 import 'request_replay.dart';
@@ -36,19 +35,32 @@ class AuthClient extends http.BaseClient {
 
     // On 401, try to refresh and replay
     if (response.statusCode == 401) {
-      final refreshed = await _refresh();
+      final bool refreshed;
+      try {
+        refreshed = await _refresh();
+      } catch (_) {
+        await discardResponseStream(response);
+        rethrow;
+      }
       if (!refreshed) {
         // Refresh failed — return the 401 response (unauthenticated was emitted by refresh())
         return response;
       }
 
-      // Refresh succeeded — replay the original request with the new token
+      // Refresh succeeded — discard the 401 stream so its socket does not leak,
+      // then replay the original request with the new token.
+      await discardResponseStream(response);
       var replayRequest = copyRequestForReplay(request);
       replayRequest = await _addToken(replayRequest);
       response = await _inner.send(replayRequest);
     }
 
     return response;
+  }
+
+  @override
+  void close() {
+    _inner.close();
   }
 
   /// Runs [TokenProvider.refresh] at most once per outage: the first 401 to
@@ -60,16 +72,14 @@ class AuthClient extends http.BaseClient {
       return inFlight;
     }
 
-    final future = _tokens.refresh();
-    _refreshInFlight = future;
-    unawaited(
-      future.whenComplete(() {
-        if (identical(_refreshInFlight, future)) {
-          _refreshInFlight = null;
-        }
-      }),
-    );
-    return future;
+    late final Future<bool> tracked;
+    tracked = Future<bool>.sync(_tokens.refresh).whenComplete(() {
+      if (identical(_refreshInFlight, tracked)) {
+        _refreshInFlight = null;
+      }
+    });
+    _refreshInFlight = tracked;
+    return tracked;
   }
 
   /// Adds the current access token to the request.

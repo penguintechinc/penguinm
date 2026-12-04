@@ -27,11 +27,15 @@ void main() {
   testWidgets('PenguinCloudLoginScreen tablet branding pane (834x1194)', (
     tester,
   ) async {
+    final manifest = _manifest();
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [
+          initialAppConfigProvider.overrideWithValue(manifest.config),
+        ],
         child: MaterialApp(
           theme: PenguinTheme.dark(),
-          home: PenguinCloudLoginScreen(manifest: _manifest()),
+          home: PenguinCloudLoginScreen(manifest: manifest),
         ),
       ),
     );
