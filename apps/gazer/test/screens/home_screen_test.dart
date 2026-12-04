@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gazer/models/gazer_settings.dart';
 import 'package:gazer/models/license_state.dart';
 import 'package:gazer/models/stream_target_settings.dart';
+import 'package:gazer/models/streaming_destination.dart';
 import 'package:gazer/pigeon/pipeline.g.dart';
 import 'package:gazer/providers/connectivity_provider.dart';
 import 'package:gazer/providers/devices_provider.dart';
@@ -16,10 +17,14 @@ import 'package:gazer/providers/pipeline_provider.dart';
 import 'package:gazer/providers/settings_provider.dart';
 import 'package:gazer/providers/telemetry_provider.dart';
 import 'package:gazer/providers/update_provider.dart';
+import 'package:gazer/providers/waddles_provider.dart';
 import 'package:gazer/services/permission_gate.dart';
 import 'package:gazer/services/pipeline_controller.dart';
 import 'package:gazer/services/reconnect_policy.dart';
+import 'package:gazer/services/waddles_client.dart';
+import 'package:gazer/services/waddles_session_store.dart';
 import 'package:gazer/telemetry/telemetry_config.dart';
+import 'package:http/http.dart' as http;
 
 import '../helpers/fake_host_api.dart';
 import '../helpers/fakes.dart';
@@ -29,13 +34,19 @@ void main() {
   late FakeGazerHostApi hostApi;
   late FakeSettingsRepository settingsRepo;
 
-  LicenseState license({required bool flagsSet}) => LicenseState(
+  LicenseState license({
+    required bool flagsSet,
+    bool waddlesLogin = false,
+    bool preview = false,
+  }) => LicenseState(
     status: LicenseStatus.valid,
     flags: <String, bool>{
       'waddlebot.gazer.camera-stream': flagsSet,
       'waddlebot.gazer.uvc-capture': flagsSet,
       'waddlebot.gazer.adaptive-bitrate': flagsSet,
       'waddlebot.gazer.rtmp-auth': flagsSet,
+      'waddlebot.gazer.waddles-login': waddlesLogin,
+      'waddlebot.gazer.preview': preview,
     },
     lastFetched: flagsSet ? DateTime.utc(2026, 9, 7) : null,
     deviceId: 'test-device',
@@ -67,9 +78,15 @@ void main() {
   List<Override> overrides({
     required LicenseState license,
     PermissionGate? permissionGate,
+    WaddlesSessionStore? waddlesStore,
+    WaddlesClient? waddlesClient,
   }) => <Override>[
     settingsRepositoryProvider.overrideWithValue(settingsRepo),
     gazerHostApiProvider.overrideWithValue(hostApi),
+    if (waddlesStore != null)
+      waddlesSessionStoreProvider.overrideWithValue(waddlesStore),
+    if (waddlesClient != null)
+      waddlesClientProvider.overrideWithValue(waddlesClient),
     // Wires hostApi.bridge into the controller under test so
     // hostApi.emitState(...) below actually reaches pipelineStateProvider
     // — see Task 11's FakeGazerHostApi doc (overriding gazerHostApiProvider
@@ -81,6 +98,7 @@ void main() {
         policy: ReconnectPolicy(),
       ),
     ),
+    nativeEventBridgeProvider.overrideWithValue(hostApi.bridge),
     licenseClientProvider.overrideWith(
       (Ref ref) async => FakeLicenseClient(license),
     ),
@@ -493,4 +511,736 @@ void main() {
     expect(hostApi.prepareCalls.single.videoDeviceId, 'camera:front');
     expect(find.text('On (Front Camera)'), findsOneWidget);
   });
+
+  testWidgets('source picker hides a UVC device when uvc-capture flag is off', (
+    WidgetTester tester,
+  ) async {
+    hostApi.videoDevices = <VideoDevice>[
+      VideoDevice(
+        id: 'camera:back',
+        kind: VideoDeviceKind.backCamera,
+        name: 'Back Camera',
+      ),
+      VideoDevice(
+        id: 'camera:uvc:2',
+        kind: VideoDeviceKind.uvcCamera2,
+        name: 'USB capture card',
+      ),
+    ];
+    await pumpGazerApp(
+      tester,
+      overrides: overrides(
+        license: LicenseState(
+          status: LicenseStatus.valid,
+          flags: const <String, bool>{
+            'waddlebot.gazer.camera-stream': true,
+            'waddlebot.gazer.uvc-capture': false,
+            'waddlebot.gazer.adaptive-bitrate': true,
+            'waddlebot.gazer.rtmp-auth': true,
+          },
+          lastFetched: DateTime.utc(2026, 9, 14),
+          deviceId: 'test-device',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('USB capture card'), findsNothing);
+  });
+
+  testWidgets('source picker shows a UVC device when uvc-capture flag is on', (
+    WidgetTester tester,
+  ) async {
+    hostApi.videoDevices = <VideoDevice>[
+      VideoDevice(
+        id: 'camera:back',
+        kind: VideoDeviceKind.backCamera,
+        name: 'Back Camera',
+      ),
+      VideoDevice(
+        id: 'camera:uvc:2',
+        kind: VideoDeviceKind.uvcCamera2,
+        name: 'USB capture card',
+      ),
+    ];
+    await pumpGazerApp(
+      tester,
+      overrides: overrides(license: license(flagsSet: true)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('USB capture card'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Go Live with a UVC device selected requests USB permission and proceeds when granted',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.calls, contains('requestUsbPermission(camera:uvc:2)'));
+      expect(hostApi.prepareCalls, isNotEmpty);
+    },
+  );
+
+  testWidgets(
+    'Go Live with a UVC device selected shows a retry SnackBar when USB permission is denied, and Retry re-prompts',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = false;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.prepareCalls, isEmpty);
+      expect(find.text('USB permission was denied.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      hostApi.requestUsbPermissionResult = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(
+        hostApi.calls
+            .where((String c) => c == 'requestUsbPermission(camera:uvc:2)')
+            .length,
+        2,
+      );
+      expect(hostApi.prepareCalls, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'Go Live with a UVC device selected forces landscape orientation regardless of device orientation',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+        size: const Size(800, 1600),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(
+        hostApi.prepareCalls.single.orientation,
+        OutputOrientation.landscape,
+      );
+    },
+  );
+
+  testWidgets(
+    'Go Live forwards audioDevicesProvider so UVC auto audio selects audio:usb',
+    (WidgetTester tester) async {
+      hostApi
+        ..videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:uvc:2',
+            kind: VideoDeviceKind.uvcCamera2,
+            name: 'USB capture card',
+          ),
+        ]
+        ..audioDevices = <AudioDevice>[
+          AudioDevice(
+            id: 'audio:usb',
+            kind: AudioDeviceKind.usbAudio,
+            name: 'USB audio',
+          ),
+        ]
+        ..requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.prepareCalls.single.audioDeviceId, 'audio:usb');
+    },
+  );
+
+  testWidgets(
+    'hot-plugged UVC device appears in source picker when uvc-capture flag is on',
+    (WidgetTester tester) async {
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('USB capture card'), findsNothing);
+
+      final VideoDevice uvcDevice = VideoDevice(
+        id: 'camera:uvc:2',
+        kind: VideoDeviceKind.uvcCamera2,
+        name: 'USB capture card',
+      );
+      hostApi.videoDevices = <VideoDevice>[...hostApi.videoDevices, uvcDevice];
+      await tester.runAsync(() => hostApi.emitUsbAttached(uvcDevice));
+      await tester.pumpAndSettle();
+
+      expect(find.text('USB capture card'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'source picker hides a libuvc device when uvc-capture flag is off',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:back',
+          kind: VideoDeviceKind.backCamera,
+          name: 'Back Camera',
+        ),
+        VideoDevice(
+          id: 'usb:uvc:42',
+          kind: VideoDeviceKind.uvcLibuvc,
+          name: 'UGREEN HDMI',
+          vendorId: 0x534d,
+          productId: 0x2109,
+        ),
+      ];
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: LicenseState(
+            status: LicenseStatus.valid,
+            flags: const <String, bool>{
+              'waddlebot.gazer.camera-stream': true,
+              'waddlebot.gazer.uvc-capture': false,
+              'waddlebot.gazer.adaptive-bitrate': true,
+              'waddlebot.gazer.rtmp-auth': true,
+            },
+            lastFetched: DateTime.utc(2026, 9, 14),
+            deviceId: 'test-device',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('UGREEN HDMI'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Go Live with a libuvc device requests USB permission, forces landscape, and forwards USB audio',
+    (WidgetTester tester) async {
+      hostApi
+        ..videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+            vendorId: 0x534d,
+            productId: 0x2109,
+          ),
+        ]
+        ..audioDevices = <AudioDevice>[
+          AudioDevice(
+            id: 'audio:usb',
+            kind: AudioDeviceKind.usbAudio,
+            name: 'USB audio',
+          ),
+        ]
+        ..requestUsbPermissionResult = true;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+        size: const Size(800, 1600),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('UGREEN HDMI'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.calls, contains('requestUsbPermission(usb:uvc:42)'));
+      expect(hostApi.prepareCalls, hasLength(1));
+      expect(hostApi.prepareCalls.single.videoDeviceId, 'usb:uvc:42');
+      expect(
+        hostApi.prepareCalls.single.orientation,
+        OutputOrientation.landscape,
+      );
+      expect(hostApi.prepareCalls.single.audioDeviceId, 'audio:usb');
+    },
+  );
+
+  testWidgets(
+    'Go Live with a libuvc device shows a retry SnackBar when USB permission is denied, and Retry re-prompts',
+    (WidgetTester tester) async {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'usb:uvc:42',
+          kind: VideoDeviceKind.uvcLibuvc,
+          name: 'UGREEN HDMI',
+        ),
+      ];
+      hostApi.requestUsbPermissionResult = false;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('UGREEN HDMI'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+
+      expect(hostApi.prepareCalls, isEmpty);
+      expect(find.text('USB permission was denied.'), findsOneWidget);
+
+      hostApi.requestUsbPermissionResult = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(
+        hostApi.calls
+            .where((String c) => c == 'requestUsbPermission(usb:uvc:42)')
+            .length,
+        2,
+      );
+      expect(hostApi.prepareCalls, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'hot-plugged libuvc device appears after the 3s Camera2 fallback wait',
+    (WidgetTester tester) async {
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('UGREEN HDMI'), findsNothing);
+
+      final VideoDevice libuvcDevice = VideoDevice(
+        id: 'usb:uvc:42',
+        kind: VideoDeviceKind.uvcLibuvc,
+        name: 'UGREEN HDMI',
+        vendorId: 0x534d,
+        productId: 0x2109,
+      );
+      hostApi.videoDevices = <VideoDevice>[
+        ...hostApi.videoDevices,
+        libuvcDevice,
+      ];
+      await tester.runAsync(() => hostApi.emitUsbAttached(libuvcDevice));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('UGREEN HDMI'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('UGREEN HDMI'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'forceLibuvc skips the 3s Camera2 wait and shows the libuvc device immediately on attach',
+    (WidgetTester tester) async {
+      settingsRepo = FakeSettingsRepository(
+        GazerSettings.defaults().copyWith(
+          target: const StreamTargetSettings(
+            url: 'rtmp://example.com/live/mystream',
+          ),
+          forceLibuvc: true,
+        ),
+      );
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true)),
+      );
+      await tester.pumpAndSettle();
+
+      final VideoDevice libuvcDevice = VideoDevice(
+        id: 'usb:uvc:42',
+        kind: VideoDeviceKind.uvcLibuvc,
+        name: 'UGREEN HDMI',
+        vendorId: 0x534d,
+        productId: 0x2109,
+      );
+      hostApi.videoDevices = <VideoDevice>[
+        ...hostApi.videoDevices,
+        libuvcDevice,
+      ];
+      await tester.runAsync(() => hostApi.emitUsbAttached(libuvcDevice));
+      await tester.pumpAndSettle();
+
+      expect(find.text('UGREEN HDMI'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Waddles Destinations button is hidden when waddles-login flag is off',
+    (WidgetTester tester) async {
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: license(flagsSet: true, waddlesLogin: false),
+        ),
+      );
+      expect(find.byKey(const Key('waddlesDestinationsButton')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Waddles Destinations button opens sheet, saves target, and reminds to set key when empty',
+    (WidgetTester tester) async {
+      final _HomeWaddlesStore store = _HomeWaddlesStore(
+        const WaddlesSession(
+          serverUrl: 'https://waddles.app',
+          token: 'jwt',
+          userId: 'u1',
+          displayName: 'alice',
+        ),
+      );
+      final _HomeWaddlesClient client =
+          _HomeWaddlesClient(const <WaddlesDestination>[
+            WaddlesDestination(
+              id: 'dest-1',
+              communityId: 'c1',
+              communityName: 'Penguin Community',
+              label: 'Main Broadcast',
+              protocol: StreamingProtocol.rtmp,
+              url: 'rtmp://ingest.waddles.app/live',
+              kind: WaddlesEndpointKind.broadcastIngest,
+              streamKeySet: true,
+              enabled: true,
+              canManageKey: false,
+            ),
+          ]);
+
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: license(flagsSet: true, waddlesLogin: true),
+          waddlesStore: store,
+          waddlesClient: client,
+        ),
+      );
+      expect(
+        find.byKey(const Key('waddlesDestinationsButton')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('waddlesDestinationsButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+
+      expect(
+        settingsRepo.saved.last.target.url,
+        'rtmp://ingest.waddles.app/live',
+      );
+      expect(
+        find.text(
+          'Target set to Main Broadcast. Set or create a stream key in Settings before going live.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Waddles Destinations saves cleanly with confirmation when stream key already set, and surfaces save errors',
+    (WidgetTester tester) async {
+      settingsRepo = FakeSettingsRepository(
+        GazerSettings.defaults().copyWith(
+          target: const StreamTargetSettings(
+            url: 'rtmp://example.com/live',
+            streamKey: 'existing-key',
+          ),
+        ),
+      );
+      final _HomeWaddlesStore store = _HomeWaddlesStore(
+        const WaddlesSession(
+          serverUrl: 'https://waddles.app',
+          token: 'jwt',
+          userId: 'u1',
+          displayName: 'alice',
+        ),
+      );
+      final _HomeWaddlesClient client =
+          _HomeWaddlesClient(const <WaddlesDestination>[
+            WaddlesDestination(
+              id: 'dest-1',
+              communityId: 'c1',
+              communityName: 'Penguin Community',
+              label: 'Main Broadcast',
+              protocol: StreamingProtocol.rtmp,
+              url: 'rtmp://ingest.waddles.app/live',
+              kind: WaddlesEndpointKind.broadcastIngest,
+              streamKeySet: true,
+              enabled: true,
+              canManageKey: false,
+            ),
+          ]);
+
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(
+          license: license(flagsSet: true, waddlesLogin: true),
+          waddlesStore: store,
+          waddlesClient: client,
+        ),
+      );
+      await tester.tap(find.byKey(const Key('waddlesDestinationsButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Target set to Main Broadcast.'), findsOneWidget);
+
+      settingsRepo.saveError = StateError('disk full');
+      await tester.tap(find.byKey(const Key('waddlesDestinationsButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('waddlesSelect_dest-1')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Could not apply the selected destination. Please try again.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('OutputPreviewCard is hidden when preview flag is off', (
+    WidgetTester tester,
+  ) async {
+    await pumpGazerApp(
+      tester,
+      overrides: overrides(license: license(flagsSet: true, preview: false)),
+    );
+    expect(find.byKey(const Key('outputPreviewCard')), findsNothing);
+    expect(hostApi.attachPreviewCalls, isEmpty);
+  });
+
+  testWidgets(
+    'OutputPreviewCard shows idle placeholder before Go Live and attaches texture while streaming when preview flag is on',
+    (WidgetTester tester) async {
+      hostApi.attachPreviewResult = 73;
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(license: license(flagsSet: true, preview: true)),
+      );
+      expect(find.byKey(const Key('outputPreviewCard')), findsOneWidget);
+      expect(
+        find.byKey(const Key('outputPreviewIdlePlaceholder')),
+        findsOneWidget,
+      );
+      expect(hostApi.attachPreviewCalls, isEmpty);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Go Live'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => hostApi.emitState(NativePipelineState.streaming),
+      );
+      await tester.pumpAndSettle();
+
+      expect(hostApi.attachPreviewCalls, isNotEmpty);
+      final Texture texture = tester.widget<Texture>(
+        find.byKey(const Key('outputPreviewTexture')),
+      );
+      expect(texture.textureId, 73);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+      await tester.pumpAndSettle();
+      expect(hostApi.detachPreviewCalls, greaterThanOrEqualTo(1));
+      expect(
+        find.byKey(const Key('outputPreviewIdlePlaceholder')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  group('PiP camera overlay', () {
+    testWidgets(
+      'PiP selector hides for phone cameras, shows for UVC, and forwards selected front/back PiP + device mic on Go Live',
+      (WidgetTester tester) async {
+        hostApi
+          ..videoDevices = <VideoDevice>[
+            VideoDevice(
+              id: 'camera:back',
+              kind: VideoDeviceKind.backCamera,
+              name: 'Back Camera',
+            ),
+            VideoDevice(
+              id: 'camera:front',
+              kind: VideoDeviceKind.frontCamera,
+              name: 'Front Camera',
+            ),
+            VideoDevice(
+              id: 'usb:uvc:42',
+              kind: VideoDeviceKind.uvcLibuvc,
+              name: 'UGREEN HDMI',
+              vendorId: 0x534d,
+              productId: 0x2130,
+            ),
+          ]
+          ..audioDevices = <AudioDevice>[
+            AudioDevice(
+              id: 'audio:usb',
+              kind: AudioDeviceKind.usbAudio,
+              name: 'USB audio',
+            ),
+            AudioDevice(
+              id: 'audio:mic',
+              kind: AudioDeviceKind.mic,
+              name: 'Phone mic',
+            ),
+          ]
+          ..requestUsbPermissionResult = true;
+        settingsRepo = FakeSettingsRepository(
+          GazerSettings.defaults().copyWith(
+            target: const StreamTargetSettings(
+              url: 'rtmp://example.com/live/mystream',
+            ),
+            audio: AudioSourceChoice.mic,
+          ),
+        );
+
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(license: license(flagsSet: true)),
+        );
+        await tester.pumpAndSettle();
+
+        // Phone camera selected by default -> full screen, no PiP selector.
+        expect(find.byKey(const Key('pipCameraSelector')), findsNothing);
+
+        // Select UVC capture card -> PiP selector appears with Off, Front, Back.
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pipCameraSelector')), findsOneWidget);
+        expect(find.byKey(const Key('pipCameraOff')), findsOneWidget);
+        expect(find.byKey(const Key('pipCameraFront')), findsOneWidget);
+        expect(find.byKey(const Key('pipCameraBack')), findsOneWidget);
+
+        // Pick Front camera PiP and go live -> sends UVC + front PiP + device mic.
+        await tester.tap(find.byKey(const Key('pipCameraFront')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+
+        expect(hostApi.prepareCalls, hasLength(1));
+        expect(hostApi.prepareCalls.last.videoDeviceId, 'usb:uvc:42');
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, 'camera:front');
+        expect(hostApi.prepareCalls.last.audioDeviceId, 'audio:mic');
+
+        // Switching to Back camera PiP replaces Front (never both) on next Go Live.
+        await tester.tap(find.byKey(const Key('stopButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pipCameraBack')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        expect(hostApi.prepareCalls, hasLength(2));
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, 'camera:back');
+
+        // Turning PiP Off sends null.
+        await tester.tap(find.byKey(const Key('stopButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pipCameraOff')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, isNull);
+
+        // Switching back to built-in Back Camera hides PiP selector and strips PiP.
+        await tester.tap(find.byKey(const Key('stopButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pipCameraFront')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('backCameraOption')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pipCameraSelector')), findsNothing);
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        expect(hostApi.prepareCalls.last.videoDeviceId, 'camera:back');
+        expect(hostApi.prepareCalls.last.pipVideoDeviceId, isNull);
+      },
+    );
+  });
+}
+
+class _HomeWaddlesStore implements WaddlesSessionStore {
+  _HomeWaddlesStore(this.session);
+  WaddlesSession? session;
+
+  @override
+  Future<WaddlesSession?> read() async => session;
+
+  @override
+  Future<void> save(WaddlesSession value) async {
+    session = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    session = null;
+  }
+}
+
+class _HomeWaddlesClient extends WaddlesClient {
+  _HomeWaddlesClient(this.destinations) : super(client: _HomeNoopHttpClient());
+
+  final List<WaddlesDestination> destinations;
+
+  @override
+  Future<List<WaddlesDestination>> fetchDestinations(
+    WaddlesSession session,
+  ) async => destinations;
+}
+
+class _HomeNoopHttpClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    throw UnimplementedError('unexpected HTTP call');
+  }
 }

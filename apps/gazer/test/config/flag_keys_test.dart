@@ -7,10 +7,12 @@ void main() {
     expect(FlagKeys.uvcCapture, 'waddlebot.gazer.uvc-capture');
     expect(FlagKeys.adaptiveBitrate, 'waddlebot.gazer.adaptive-bitrate');
     expect(FlagKeys.rtmpAuth, 'waddlebot.gazer.rtmp-auth');
+    expect(FlagKeys.waddlesLogin, 'waddlebot.gazer.waddles-login');
+    expect(FlagKeys.preview, 'waddlebot.gazer.preview');
   });
 
   test('all lists every flag key exactly once', () {
-    expect(FlagKeys.all.length, 4);
-    expect(FlagKeys.all.toSet().length, 4);
+    expect(FlagKeys.all.length, 6);
+    expect(FlagKeys.all.toSet().length, 6);
   });
 }

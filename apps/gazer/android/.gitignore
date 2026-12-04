@@ -2,6 +2,7 @@
 # container toolchain runs ./gradlew and the wrapper is pinned by distributionSha256Sum), so the
 # Flutter template's ignores for them are removed rather than force-added around.
 /.gradle
+/.kotlin/
 /captures/
 /local.properties
 GeneratedPluginRegistrant.java

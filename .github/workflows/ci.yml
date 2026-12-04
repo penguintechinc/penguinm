@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches:
+      - '*/release/**'
       - release/**
       - main
 
@@ -71,7 +72,7 @@ jobs:
     # 1001:0 can build without --user root. First CI run against the
     # T8-updated image is the validation of this pairing (R21).
     container:
-      image: ghcr.io/penguintechinc/penguinm/flutter-android:3.44.8@sha256:3ea2245494e1f90c8a2ee9149250077d67fd6223a475d3ee6f66b9f62035dcf9 # pinned digest (T29): bump tag and digest together on any toolchain-image rebuild
+      image: ghcr.io/penguintechinc/penguinm/flutter-android:3.44.8@sha256:e72474ff70f96019e0132fd0a183926a8f9650220c582de7367d8ab954943691 # pinned digest (T29): bump tag and digest together on any toolchain-image rebuild
       options: --user 1001:0
       credentials:
         username: ${{ github.actor }}
@@ -116,4 +117,71 @@ jobs:
         with:
           name: ${{ matrix.app }}-debug-apk
           path: apps/${{ matrix.app }}/build/app/outputs/flutter-apk/app-dev-debug.apk
+          retention-days: 14
+
+  gazer-cpp-unit:
+    name: gazer-cpp-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Gazer host C++ googletest and >=90% coverage gate
+        run: apps/gazer/scripts/test_cpp_native.sh
+
+  gazer-android:
+    name: android (gazer)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/penguintechinc/penguinm/flutter-android:3.44.8@sha256:e72474ff70f96019e0132fd0a183926a8f9650220c582de7367d8ab954943691 # pinned digest (T29): bump tag and digest together on any toolchain-image rebuild
+      options: --user 1001:0
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mark workspace safe for git (container runs as non-checkout UID)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Build Gazer debug APK (with 3-ABI libgazer_uvc.so)
+        working-directory: apps/gazer
+        run: |
+          set -euo pipefail
+          export JAVA_TOOL_OPTIONS="-Duser.home=$RUNNER_TEMP"
+          flutter build apk --debug
+
+      - name: Run Gazer Kotlin unit tests, JaCoCo >=90% gate, ktlint, and Android lint
+        run: |
+          set -euo pipefail
+          export JAVA_TOOL_OPTIONS="-Duser.home=$RUNNER_TEMP"
+          (cd apps/gazer/android && ./gradlew :app:testDebugUnitTest :app:jacocoTestReport :app:ktlintCheck :app:lint)
+          PATH="$ANDROID_SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/python3/bin:$PATH" \
+            apps/gazer/scripts/coverage_gate.sh 90 \
+            apps/gazer/android/app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml \
+            jacoco
+
+      - name: Upload Gazer debug APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gazer-debug-apk
+          path: apps/gazer/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 14

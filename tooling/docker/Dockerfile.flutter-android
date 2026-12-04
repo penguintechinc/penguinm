@@ -9,6 +9,7 @@ ARG CMDLINE_TOOLS_SHA256=4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e
 ARG ANDROID_PLATFORM=36
 ARG BUILD_TOOLS=36.0.0
 ARG NDK_VERSION=28.2.13676358
+ARG ANDROID_CMAKE_VERSION=3.22.1
 
 ## Stage: toolchain
 ## Published as ghcr.io/penguintechinc/penguinm/flutter-android:*
@@ -25,6 +26,7 @@ ARG CMDLINE_TOOLS_SHA256
 ARG ANDROID_PLATFORM
 ARG BUILD_TOOLS
 ARG NDK_VERSION
+ARG ANDROID_CMAKE_VERSION
 
 # Install system dependencies
 # - openjdk-17-jdk-headless: JDK for Android build tools
@@ -37,12 +39,12 @@ ARG NDK_VERSION
 # - libglu1-mesa: OpenGL utilities
 # libglu1-mesa: NOT in Flutter's documented Linux prerequisites, but flutter_tester (flutter test) loads libGLU at runtime (flutter/flutter#17297) — kept for tests, not a desktop toolchain.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    openjdk-17-jdk-headless=17.0.20.1+1-1~deb12u1 \
+    openjdk-17-jdk-headless=17.0.21.1+2-1~deb12u1 \
     git=1:2.39.5-0+deb12u3 \
     curl=7.88.1-10+deb12u15 \
     unzip=6.0-28+deb12u1 \
-    xz-utils=5.4.1-1+deb12u1 \
-    ca-certificates=20250419~deb12u1 \
+    xz-utils=5.4.1-1+deb12u2 \
+    ca-certificates=20250419~deb12u2 \
     clang=1:14.0-55.7~deb12u1 \
     cmake=3.25.1-1 \
     ninja-build=1.11.1-2~deb12u1 \
@@ -69,11 +71,13 @@ ENV ANDROID_SDK_ROOT=/opt/android-sdk \
 # yes pipes license acceptance (non-blocking) to sdkmanager to avoid hanging
 RUN (yes || true) | sdkmanager --licenses
 
-# Install Android SDK packages (platform-tools, platforms, build-tools) via sdkmanager
+# Install Android SDK packages (platform-tools, platforms, build-tools, SDK CMake
+# required by AGP externalNativeBuild for apps/gazer's libgazer_uvc.so JNI bridge)
 RUN sdkmanager \
       "platform-tools" \
       "platforms;android-${ANDROID_PLATFORM}" \
-      "build-tools;${BUILD_TOOLS}"
+      "build-tools;${BUILD_TOOLS}" \
+      "cmake;${ANDROID_CMAKE_VERSION}"
 
 # Download and install Android NDK via curl with stall detection
 # This isolates the NDK download from sdkmanager's single-connection limitation (~20 KB/s)

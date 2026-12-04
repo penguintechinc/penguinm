@@ -7,11 +7,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.hardware.camera2.CameraManager
+import android.hardware.usb.UsbManager
+import android.media.AudioManager
 import android.os.Build
 import io.waddlebot.gazer.pigeon.GazerErrorCode
 import io.waddlebot.gazer.pigeon.NativePipelineState
+import io.waddlebot.gazer.pipeline.sources.AndroidAudioInputDevices
 import io.waddlebot.gazer.pipeline.sources.AudioSourceFactory
 import io.waddlebot.gazer.pipeline.sources.CameraManagerIds
+import io.waddlebot.gazer.pipeline.sources.JniUvcNativeBridge
+import io.waddlebot.gazer.pipeline.sources.UsbCaptureDeviceNames
+import io.waddlebot.gazer.pipeline.sources.UsbManagerDeviceLister
+import io.waddlebot.gazer.pipeline.sources.UsbManagerDeviceOpener
 import io.waddlebot.gazer.pipeline.sources.VideoSourceFactory
 
 /** StreamService's persistent notification channel id, also its Android notification-tap-target identity. */
@@ -319,12 +326,22 @@ internal fun buildStreamPipeline(
     var activeEngine: StreamEngine? = null
     val statsSampler = StatsSampler(engine = { activeEngine }) { sample -> listenerRelay.onStats(sample) }
     val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val captureDeviceNames = UsbCaptureDeviceNames(UsbManagerDeviceLister(usbManager))
     return GazerPipeline(
         engineFactory = { checker, video, audio ->
             RootEncoderEngine(context, checker, video, audio).also { activeEngine = it }
         },
-        videoSources = VideoSourceFactory(context, CameraManagerIds(cameraManager)),
-        audioSources = AudioSourceFactory(),
+        videoSources =
+            VideoSourceFactory(
+                context = context,
+                cameraIds = CameraManagerIds(cameraManager),
+                captureDeviceNames = captureDeviceNames,
+                usbDeviceOpener = UsbManagerDeviceOpener(usbManager),
+                uvcBridge = JniUvcNativeBridge(),
+            ),
+        audioSources = AudioSourceFactory(AndroidAudioInputDevices(audioManager)),
         listener = listenerRelay,
         statsSampler = statsSampler,
     )

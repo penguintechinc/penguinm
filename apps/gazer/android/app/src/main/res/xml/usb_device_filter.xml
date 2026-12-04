@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- USB Video Class (UVC) devices - standard for USB capture cards. Ported from
+         flutter_gazer/android/app/src/main/res/xml/usb_device_filter.xml (the 1.0 app's
+         USB permission/vendor-filter code, reused per the design spec's Background). -->
+    <usb-device class="14" subclass="1" protocol="0" />
+    <usb-device class="14" subclass="2" protocol="0" />
+
+    <!-- Common USB capture card vendors (ported from the same source). -->
+    <!-- Elgato -->
+    <usb-device vendor-id="2893" />
+    <!-- AVerMedia -->
+    <usb-device vendor-id="1817" />
+    <!-- Magewell -->
+    <usb-device vendor-id="4176" />
+    <!-- Generic UVC composite devices -->
+    <usb-device class="239" subclass="2" />
+</resources>

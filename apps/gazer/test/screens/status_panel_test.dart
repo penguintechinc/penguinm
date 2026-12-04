@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gazer/l10n/app_localizations.dart';
+import 'package:gazer/l10n/app_localizations_en.dart';
 import 'package:http/http.dart' as http;
 import 'package:gazer/models/gazer_settings.dart';
 import 'package:gazer/models/license_state.dart';
@@ -87,51 +88,56 @@ void main() {
     );
   });
 
-  List<Override> overrides({UpdateInfo? update, Override? telemetry}) =>
-      <Override>[
-        settingsRepositoryProvider.overrideWithValue(settingsRepo),
-        gazerHostApiProvider.overrideWithValue(hostApi),
-        // Wires hostApi.bridge into the controller under test so
-        // hostApi.emitStats(...) below actually reaches streamStatsProvider
-        // — see Task 11's FakeGazerHostApi doc.
-        pipelineControllerProvider.overrideWithValue(
-          PipelineController(
-            host: hostApi,
-            events: hostApi.bridge,
-            policy: ReconnectPolicy(),
+  List<Override> overrides({
+    UpdateInfo? update,
+    Override? telemetry,
+    bool uvcCaptureFlag = true,
+  }) => <Override>[
+    settingsRepositoryProvider.overrideWithValue(settingsRepo),
+    gazerHostApiProvider.overrideWithValue(hostApi),
+    // Wires hostApi.bridge into the controller under test so
+    // hostApi.emitStats(...) below actually reaches streamStatsProvider
+    // — see Task 11's FakeGazerHostApi doc.
+    pipelineControllerProvider.overrideWithValue(
+      PipelineController(
+        host: hostApi,
+        events: hostApi.bridge,
+        policy: ReconnectPolicy(),
+      ),
+    ),
+    nativeEventBridgeProvider.overrideWithValue(hostApi.bridge),
+    permissionGateProvider.overrideWithValue(FakePermissionGate()),
+    licenseClientProvider.overrideWith(
+      (Ref ref) async => FakeLicenseClient(
+        LicenseState(
+          status: LicenseStatus.valid,
+          flags: <String, bool>{
+            'waddlebot.gazer.camera-stream': true,
+            'waddlebot.gazer.uvc-capture': uvcCaptureFlag,
+            'waddlebot.gazer.adaptive-bitrate': true,
+            'waddlebot.gazer.rtmp-auth': true,
+          },
+          lastFetched: DateTime.utc(2026, 9, 7),
+          deviceId: 'test-device',
+        ),
+      ),
+    ),
+    isOnlineProvider.overrideWith((Ref ref) => Stream<bool>.value(true)),
+    updateCheckerProvider.overrideWith(
+      (Ref ref) async => FakeUpdateChecker(update),
+    ),
+    telemetry ??
+        telemetryConfigProvider.overrideWith(
+          (Ref ref) async => const TelemetryConfig(
+            endpoint: '',
+            protocol: 'http/json',
+            headers: <String, String>{},
+            serviceName: 'gazer',
+            serviceVersion: '0.0.0',
+            deploymentEnvironment: 'test',
           ),
         ),
-        licenseClientProvider.overrideWith(
-          (Ref ref) async => FakeLicenseClient(
-            LicenseState(
-              status: LicenseStatus.valid,
-              flags: const <String, bool>{
-                'waddlebot.gazer.camera-stream': true,
-                'waddlebot.gazer.uvc-capture': true,
-                'waddlebot.gazer.adaptive-bitrate': true,
-                'waddlebot.gazer.rtmp-auth': true,
-              },
-              lastFetched: DateTime.utc(2026, 9, 7),
-              deviceId: 'test-device',
-            ),
-          ),
-        ),
-        isOnlineProvider.overrideWith((Ref ref) => Stream<bool>.value(true)),
-        updateCheckerProvider.overrideWith(
-          (Ref ref) async => FakeUpdateChecker(update),
-        ),
-        telemetry ??
-            telemetryConfigProvider.overrideWith(
-              (Ref ref) async => const TelemetryConfig(
-                endpoint: '',
-                protocol: 'http/json',
-                headers: <String, String>{},
-                serviceName: 'gazer',
-                serviceVersion: '0.0.0',
-                deploymentEnvironment: 'test',
-              ),
-            ),
-      ];
+  ];
 
   testWidgets('phone layout shows the chip and opens a bottom sheet', (
     WidgetTester tester,
@@ -334,6 +340,429 @@ void main() {
       );
       expect(find.text('Off'), findsOneWidget);
     });
+  });
+
+  group('uvc row', () {
+    setUp(() {
+      hostApi.videoDevices = <VideoDevice>[
+        VideoDevice(
+          id: 'camera:uvc:2',
+          kind: VideoDeviceKind.uvcCamera2,
+          name: 'USB capture card',
+        ),
+      ];
+    });
+
+    testWidgets(
+      'shows the not-connected label when no UVC device is selected',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('No capture card connected'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'shows Connected (name, Camera2) once selected and the pipeline is non-idle',
+      (WidgetTester tester) async {
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.tap(find.text('USB capture card'));
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => hostApi.emitState(NativePipelineState.connecting),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Connected (USB capture card, Camera2)'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('shows Camera2 backend and negotiated format while streaming', (
+      WidgetTester tester,
+    ) async {
+      hostApi.requestUsbPermissionResult = true;
+      hostApi.prepareResult = PrepareResult(
+        ok: true,
+        negotiatedWidth: 1280,
+        negotiatedHeight: 720,
+        negotiatedFps: 30,
+        negotiatedFormat: 'H264/AAC',
+      );
+      await pumpGazerApp(
+        tester,
+        overrides: overrides(),
+        size: const Size(1280, 800),
+      );
+      await tester.tap(find.text('USB capture card'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('goLiveButton')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => hostApi.emitState(NativePipelineState.streaming),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Streaming USB capture card (Camera2, H264/AAC 1280x720@30)'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('stopButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('Detected: USB capture card (Camera2)'), findsOneWidget);
+    });
+
+    testWidgets(
+      'shows Connected (name, libuvc) for a libuvc device while non-idle',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => hostApi.emitState(NativePipelineState.connecting),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Connected (UGREEN HDMI, libuvc)'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'shows libuvc backend and negotiated MJPEG format while streaming',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+          ),
+        ];
+        hostApi.requestUsbPermissionResult = true;
+        hostApi.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1920,
+          negotiatedHeight: 1080,
+          negotiatedFps: 30,
+          negotiatedFormat: 'MJPEG',
+        );
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => hostApi.emitState(NativePipelineState.streaming),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Streaming UGREEN HDMI (libuvc, MJPEG 1920x1080@30)'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'shows libuvc backend and negotiated YUY2 format while streaming',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+          ),
+        ];
+        hostApi.requestUsbPermissionResult = true;
+        hostApi.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1280,
+          negotiatedHeight: 720,
+          negotiatedFps: 30,
+          negotiatedFormat: 'YUY2',
+        );
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => hostApi.emitState(NativePipelineState.streaming),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Streaming UGREEN HDMI (libuvc, YUY2 1280x720@30)'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'omits codec prefix when negotiatedFormat is null while streaming',
+      (WidgetTester tester) async {
+        hostApi.requestUsbPermissionResult = true;
+        hostApi.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1280,
+          negotiatedHeight: 720,
+          negotiatedFps: 30,
+        );
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.tap(find.text('USB capture card'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('goLiveButton')));
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => hostApi.emitState(NativePipelineState.streaming),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Streaming USB capture card (Camera2, 1280x720@30)'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'shows detected libuvc capture card with VID:PID while idle and phone camera is selected',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+            vendorId: 0x534d,
+            productId: 0x2130,
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(360, 780),
+        );
+        await tester.tap(find.text('Idle'));
+        await tester.pumpAndSettle();
+
+        const String expected = 'Detected: UGREEN HDMI (libuvc · 534d:2130)';
+        expect(find.text(expected), findsOneWidget);
+        final Text valueText = tester.widget<Text>(find.text(expected));
+        expect(valueText.maxLines, 3);
+      },
+    );
+
+    testWidgets(
+      'deduplicates dual Camera2 and libuvc entries sharing the same VID:PID',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+          VideoDevice(
+            id: 'usb:uvc:10',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'Elgato Cam Link',
+            vendorId: 0x0fd9,
+            productId: 0x0066,
+          ),
+          VideoDevice(
+            id: 'camera:uvc:3',
+            kind: VideoDeviceKind.uvcCamera2,
+            name: 'Elgato Cam Link',
+            vendorId: 0x0fd9,
+            productId: 0x0066,
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Detected: Elgato Cam Link (Camera2 + libuvc · 0fd9:0066)'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'surfaces detected UVC capture card with feature-flag-off note when uvc-capture flag is off',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+            vendorId: 0x534d,
+            productId: 0x2130,
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(uvcCaptureFlag: false),
+          size: const Size(1280, 800),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Detected: UGREEN HDMI (libuvc · 534d:2130) (feature flag off)',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test(
+      'formatDetectedUvcSummary formats multiple devices, keeps null VID:PID separate, and falls back to id on blank name',
+      () {
+        final AppLocalizationsEn l10n = AppLocalizationsEn();
+        final String summary = formatDetectedUvcSummary(l10n, <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+          VideoDevice(
+            id: 'usb:uvc:1',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: '   ',
+            vendorId: 0x046d,
+            productId: 0x085c,
+          ),
+          VideoDevice(
+            id: 'camera:uvc:2',
+            kind: VideoDeviceKind.uvcCamera2,
+            name: 'Card Alpha',
+          ),
+          VideoDevice(
+            id: 'camera:uvc:3',
+            kind: VideoDeviceKind.uvcCamera2,
+            name: 'Card Beta',
+          ),
+        ]);
+        expect(
+          summary,
+          'usb:uvc:1 (libuvc · 046d:085c), Card Alpha (Camera2), Card Beta (Camera2)',
+        );
+      },
+    );
+
+    testWidgets(
+      'shows PiP Overlay row (Off / Front / Back) only when UVC device is selected',
+      (WidgetTester tester) async {
+        hostApi.videoDevices = <VideoDevice>[
+          VideoDevice(
+            id: 'camera:back',
+            kind: VideoDeviceKind.backCamera,
+            name: 'Back Camera',
+          ),
+          VideoDevice(
+            id: 'camera:front',
+            kind: VideoDeviceKind.frontCamera,
+            name: 'Front Camera',
+          ),
+          VideoDevice(
+            id: 'usb:uvc:42',
+            kind: VideoDeviceKind.uvcLibuvc,
+            name: 'UGREEN HDMI',
+          ),
+        ];
+        await pumpGazerApp(
+          tester,
+          overrides: overrides(),
+          size: const Size(1280, 800),
+        );
+        await tester.pumpAndSettle();
+
+        // Phone camera selected -> no PiP Overlay row.
+        expect(find.text('PiP Overlay'), findsNothing);
+
+        // Select UVC -> PiP Overlay defaults to Off.
+        await tester.tap(find.text('UGREEN HDMI'));
+        await tester.pumpAndSettle();
+        expect(find.text('PiP Overlay'), findsOneWidget);
+        expect(find.text('Off'), findsAtLeastNWidgets(1));
+
+        // Select Front camera PiP -> PiP Overlay shows Front camera.
+        await tester.tap(find.byKey(const Key('pipCameraFront')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(StatusPanel),
+            matching: find.text('Front camera'),
+          ),
+          findsOneWidget,
+        );
+
+        // Switch to Back camera PiP -> PiP Overlay shows Back camera.
+        await tester.tap(find.byKey(const Key('pipCameraBack')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(StatusPanel),
+            matching: find.text('Back camera'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
   });
 
   group('license fetch retry', () {

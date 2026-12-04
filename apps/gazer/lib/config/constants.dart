@@ -10,7 +10,7 @@ const String kLicenseBaseUrl = 'https://license.penguintech.io/api/v2';
 
 /// GitHub Releases API endpoint polled by `UpdateChecker`.
 const String kGithubReleasesUrl =
-    'https://api.github.com/repos/penguintechinc/waddlebot/releases';
+    'https://api.github.com/repos/penguintechinc/penguinm/releases';
 
 /// Interval between license keepalive pings while the app is foregrounded.
 const Duration kLicenseKeepaliveInterval = Duration(minutes: 5);
@@ -20,7 +20,14 @@ const Duration kLicenseKeepaliveInterval = Duration(minutes: 5);
 const Duration kLicenseGracePeriod = Duration(days: 7);
 
 /// Connect/receive ceiling for the app's outbound HTTP calls (licence
-/// server, GitHub releases). Dio's default is `null`, i.e. wait out the
-/// OS TCP timeout -- roughly two minutes on Android -- which for a
-/// non-blocking background check means a socket left hanging that long.
+/// server, GitHub releases, Waddles API).
 const Duration kHttpTimeout = Duration(seconds: 10);
+
+/// Default production Waddles server base URL for optional account login.
+const String kWaddlesDefaultUrl = 'https://waddles.app';
+
+/// Beta Waddles server preset URL.
+const String kWaddlesBetaUrl = 'https://waddles.penguintech.cloud';
+
+/// Alpha Waddles server preset URL (`dal2alpha`).
+const String kWaddlesAlphaUrl = 'https://waddles-alpha.penguintech.cloud:8443';

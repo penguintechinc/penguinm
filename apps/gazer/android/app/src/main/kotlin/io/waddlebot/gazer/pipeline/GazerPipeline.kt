@@ -1,5 +1,6 @@
 package io.waddlebot.gazer.pipeline
 
+import android.view.Surface
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.AudioSource
 import com.pedro.encoder.input.sources.video.VideoSource
@@ -11,7 +12,12 @@ import io.waddlebot.gazer.pigeon.PrepareResult
 import io.waddlebot.gazer.pigeon.StreamConfig
 import io.waddlebot.gazer.pigeon.StreamTarget
 import io.waddlebot.gazer.pipeline.sources.AudioSourceFactory
+import io.waddlebot.gazer.pipeline.sources.LibuvcVideoSource
+import io.waddlebot.gazer.pipeline.sources.NegotiatedFormat
+import io.waddlebot.gazer.pipeline.sources.UvcOpenResult
+import io.waddlebot.gazer.pipeline.sources.UvcStreamStartException
 import io.waddlebot.gazer.pipeline.sources.VideoSourceFactory
+import io.waddlebot.gazer.pipeline.sources.isUvcDeviceId
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -21,18 +27,20 @@ import java.util.concurrent.atomic.AtomicInteger
  * for adaptive bitrate. Every decision beyond "is this config well-formed" belongs to Dart
  * (ReconnectPolicy, source selection) - this class only reports facts and executes commands.
  *
- * Locking contract: `state`/`engine`/`bitrateAdapter`/`adaptiveBitrate` are mutated from both the
- * caller thread (prepare/start/stop/setVideoBitrate) and RootEncoder's own callback thread (the
- * ConnectChecker overrides), so every read/mutation of them is confined to a short
- * `synchronized(lock)` block. Engine calls (prepareVideo/Audio, startStream, stopStream, release,
- * setVideoBitrateOnFly, adaptBitrate) and every `PipelineListener`/`StatsSampler` call are always
- * made *after* leaving that block, never while the lock is held - RootEncoder's stopStream/release
- * can synchronously join its own internal thread, and that thread can turn around and deliver a
+ * Locking contract: `state`/`engine`/`previewSurface`/`bitrateAdapter`/`adaptiveBitrate`/
+ * `activeVideoDeviceId` are mutated from both the caller thread
+ * (prepare/start/stop/setVideoBitrate/attachPreview/detachPreview/reportExternalFailure) and
+ * RootEncoder's own callback thread (the ConnectChecker overrides), so every read/mutation of them
+ * is confined to a short `synchronized(lock)` block. Engine calls (prepareVideo/Audio, startStream,
+ * stopStream, release, setVideoBitrateOnFly, adaptBitrate, attachPreviewSurface,
+ * detachPreviewSurface) and every `PipelineListener`/`StatsSampler` call are always made *after*
+ * leaving that block, never while the lock is held - RootEncoder's stopStream/release can
+ * synchronously join its own internal thread, and that thread can turn around and deliver a
  * ConnectChecker callback that needs this same lock, so holding it across an engine call risks a
  * genuine deadlock. Because the lock is never held during a listener call, a `PipelineListener`
  * implementation may safely call back into this pipeline (e.g. `stop()` from within `onState`)
- * without risking deadlock or reentrant-lock surprises. `state` also carries `@Volatile` so a
- * plain read of `pipeline.state` from any thread, without going through the lock, still observes
+ * without risking deadlock or reentrant-lock surprises. `state` and `activeVideoDeviceId` also
+ * carry `@Volatile` so plain reads from any thread, without going through the lock, still observe
  * the latest value.
  */
 class GazerPipeline(
@@ -54,7 +62,22 @@ class GazerPipeline(
     var state: NativePipelineState = NativePipelineState.IDLE
         private set
 
+    /**
+     * The `StreamConfig.videoDeviceId` a successful [prepare] most recently configured, or null
+     * when nothing is prepared/running. Read by `UsbHotplugController` (Task 6) to decide whether
+     * a USB detach matches the device actually in use.
+     */
+    @Volatile
+    var activeVideoDeviceId: String? = null
+        private set
+
+    private data class EngineTeardown(
+        val engine: StreamEngine?,
+        val previewSurface: Surface?,
+    )
+
     private var engine: StreamEngine? = null
+    private var previewSurface: Surface? = null
     private var bitrateAdapter: BitrateAdapter? = null
     private var adaptiveBitrate = false
 
@@ -94,15 +117,17 @@ class GazerPipeline(
         // a camera-in-use error. Releasing a superseded engine is resource hygiene, not policy, so
         // it belongs here rather than depending on Dart's session-epoch guard. Released outside the
         // lock, per the locking contract above.
-        val supersededEngine: StreamEngine?
+        val superseded: EngineTeardown
         synchronized(lock) {
-            supersededEngine = engine
+            superseded = EngineTeardown(engine, previewSurface)
             engine = null
+            previewSurface = null
             bitrateAdapter = null
+            activeVideoDeviceId = null
             state = NativePipelineState.PREPARING
         }
         listener.onState(NativePipelineState.PREPARING)
-        runCatching { supersededEngine?.release() }
+        releaseEngine(superseded)
 
         // Source and engine construction can throw: both factories reject an unknown device id with
         // IllegalArgumentException, and GenericStream's constructor can fail on a device whose
@@ -113,32 +138,76 @@ class GazerPipeline(
         val videoSource =
             runCatching { videoSources.create(config.videoDeviceId) }
                 .getOrElse { return failPrepare(GazerErrorCode.ENCODER_FAILED, "video source creation failed: ${it.describe()}") }
+
+        val negotiated =
+            if (videoSource is LibuvcVideoSource) {
+                val opened =
+                    runCatching {
+                        videoSource.open(config.width.toInt(), config.height.toInt(), config.fps.toInt())
+                    }.getOrElse {
+                        UvcOpenResult.Failure(GazerErrorCode.UVC_OPEN_FAILED, "libuvc open failed: ${it.describe()}")
+                    }
+                when (opened) {
+                    is UvcOpenResult.Success ->
+                        NegotiatedFormat(
+                            width = opened.width.toLong(),
+                            height = opened.height.toLong(),
+                            fps = opened.fps.toLong(),
+                            format = opened.format.label,
+                        )
+                    is UvcOpenResult.Failure -> {
+                        runCatching { videoSource.release() }
+                        return failPrepare(opened.error, opened.detail)
+                    }
+                }
+            } else {
+                videoSources.negotiate(config.videoDeviceId, config.width, config.height, config.fps)
+            }
+
         val audioSource =
             runCatching { audioSources.create(config.audioDeviceId) }
                 .getOrElse {
+                    runCatching { videoSource.release() }
                     return failPrepare(GazerErrorCode.AUDIO_SOURCE_FAILED, "audio source creation failed: ${it.describe()}")
                 }
         val newEngine =
             runCatching { engineFactory(GenerationGuardedChecker(myGeneration), videoSource, audioSource) }
-                .getOrElse { return failPrepare(GazerErrorCode.ENCODER_FAILED, "engine creation failed: ${it.describe()}") }
+                .getOrElse {
+                    runCatching { videoSource.release() }
+                    return failPrepare(GazerErrorCode.ENCODER_FAILED, "engine creation failed: ${it.describe()}")
+                }
 
-        val rotation = if (config.orientation == OutputOrientation.PORTRAIT) 90 else 0
+        // UVC capture cards (both Camera2-external and libuvc) are always landscape (spec: "UVC
+        // always landscape 16:9") -- Dart sends `orientation=landscape` for UVC selections
+        // already, and forcing rotation=0 here guarantees a stray value can never rotate a
+        // capture-card feed.
+        val isUvc = isUvcDeviceId(config.videoDeviceId)
+        val rotation = if (!isUvc && config.orientation == OutputOrientation.PORTRAIT) 90 else 0
         val videoOk =
             runCatching {
                 newEngine.prepareVideo(
-                    width = config.width.toInt(),
-                    height = config.height.toInt(),
+                    width = negotiated.width.toInt(),
+                    height = negotiated.height.toInt(),
                     bitrateBps = (config.videoBitrateKbps * 1000).toInt(),
-                    fps = config.fps.toInt(),
+                    fps = negotiated.fps.toInt(),
                     rotation = rotation,
                 )
             }.getOrElse { false }
         if (!videoOk) {
             runCatching { newEngine.release() }
-            val detail = "prepareVideo failed for ${config.width}x${config.height}@${config.fps}"
+            runCatching { videoSource.release() }
+            val detail = "prepareVideo failed for ${negotiated.width}x${negotiated.height}@${negotiated.fps}"
             emitError(GazerErrorCode.ENCODER_FAILED, detail)
             return PrepareResult(ok = false, error = GazerErrorCode.ENCODER_FAILED, detail = detail)
         }
+        runCatching { videoSources.onPrepared(config.videoDeviceId, videoSource) }
+            .onFailure {
+                runCatching { newEngine.release() }
+                runCatching { videoSource.release() }
+                val detail = "onPrepared failed: ${it.describe()}"
+                emitError(GazerErrorCode.UVC_OPEN_FAILED, detail)
+                return PrepareResult(ok = false, error = GazerErrorCode.UVC_OPEN_FAILED, detail = detail)
+            }
 
         val audioOk =
             runCatching {
@@ -150,9 +219,31 @@ class GazerPipeline(
             }.getOrElse { false }
         if (!audioOk) {
             runCatching { newEngine.release() }
+            runCatching { videoSource.release() }
             val detail = "prepareAudio failed for ${config.audioBitrateKbps}kbps"
             emitError(GazerErrorCode.AUDIO_SOURCE_FAILED, detail)
             return PrepareResult(ok = false, error = GazerErrorCode.AUDIO_SOURCE_FAILED, detail = detail)
+        }
+
+        val pipDeviceId = config.pipVideoDeviceId
+        if (pipDeviceId != null) {
+            val pipOk =
+                runCatching {
+                    newEngine.configurePipOverlay(
+                        deviceId = pipDeviceId,
+                        streamWidth = negotiated.width.toInt(),
+                        streamHeight = negotiated.height.toInt(),
+                        fps = negotiated.fps.toInt(),
+                    )
+                }.getOrElse { false }
+            if (!pipOk) {
+                runCatching { newEngine.detachPipOverlay() }
+                runCatching { newEngine.release() }
+                runCatching { videoSource.release() }
+                val detail = "configurePipOverlay failed for $pipDeviceId"
+                emitError(GazerErrorCode.CAMERA_UNAVAILABLE, detail)
+                return PrepareResult(ok = false, error = GazerErrorCode.CAMERA_UNAVAILABLE, detail = detail)
+            }
         }
 
         newEngine.setReTries(0)
@@ -173,15 +264,16 @@ class GazerPipeline(
             engine = newEngine
             bitrateAdapter = adapter
             adaptiveBitrate = adaptive
+            activeVideoDeviceId = config.videoDeviceId
             state = NativePipelineState.READY
         }
         listener.onState(NativePipelineState.READY)
         return PrepareResult(
             ok = true,
-            negotiatedWidth = config.width,
-            negotiatedHeight = config.height,
-            negotiatedFps = config.fps,
-            negotiatedFormat = "H264/AAC",
+            negotiatedWidth = negotiated.width,
+            negotiatedHeight = negotiated.height,
+            negotiatedFps = negotiated.fps,
+            negotiatedFormat = negotiated.format,
         )
     }
 
@@ -249,32 +341,37 @@ class GazerPipeline(
         stage: String,
         cause: Throwable,
     ) {
-        val engineToRelease = captureEngineForErrorRelease()
+        val teardown = captureEngineForErrorRelease()
         runCatching { statsSampler.stop() }
-        runCatching { engineToRelease?.release() }
-        listener.onState(NativePipelineState.ERROR, GazerErrorCode.RTMP_CONNECT_FAILED, "$stage failed: ${cause.describe()}")
+        releaseEngine(teardown)
+        val errorCode =
+            if (cause is UvcStreamStartException) {
+                GazerErrorCode.UVC_OPEN_FAILED
+            } else {
+                GazerErrorCode.RTMP_CONNECT_FAILED
+            }
+        listener.onState(NativePipelineState.ERROR, errorCode, "$stage failed: ${cause.describe()}")
     }
 
-    /** Stops streaming from any state, releasing the engine and returning to idle. */
+    /** Stops streaming from any state, detaching preview and releasing the engine before returning to idle. */
     fun stop() {
         // Bumping the generation supersedes the engine being released below, so its own trailing
         // callbacks (RootEncoder delivers onDisconnect as it tears the socket down) are dropped by
         // their now-stale GenerationGuardedChecker instead of pushing an ERROR on top of the IDLE
         // this stop is about to report.
         generationCounter.incrementAndGet()
-        val currentEngine: StreamEngine?
+        val teardown: EngineTeardown
         synchronized(lock) {
-            currentEngine = engine
+            teardown = EngineTeardown(engine, previewSurface)
             engine = null
+            previewSurface = null
             bitrateAdapter = null
+            activeVideoDeviceId = null
             state = NativePipelineState.STOPPING
         }
         listener.onState(NativePipelineState.STOPPING)
         statsSampler.stop()
-        if (currentEngine != null) {
-            runCatching { currentEngine.stopStream() }
-            runCatching { currentEngine.release() }
-        }
+        releaseEngine(teardown, stopStreamFirst = true)
         synchronized(lock) { state = NativePipelineState.IDLE }
         listener.onState(NativePipelineState.IDLE)
     }
@@ -297,13 +394,144 @@ class GazerPipeline(
         currentEngine?.setVideoBitrateOnFly(clamped * 1000)
     }
 
+    /**
+     * Attaches [surface] (sized [width]x[height]) as an additive preview render surface onto the
+     * currently active engine (`READY`/`CONNECTING`/`STREAMING`). Never opens an idle camera,
+     * never calls the engine while holding [lock] (R28), and never throws or disrupts a live stream.
+     */
+    fun attachPreview(
+        surface: Surface,
+        width: Int,
+        height: Int,
+    ): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val currentEngine: StreamEngine
+        val previousSurface: Surface?
+        val myGeneration: Int
+        synchronized(lock) {
+            val activeEngine = engine
+            if (activeEngine == null || !isPreviewAttachableState(state)) return false
+            currentEngine = activeEngine
+            previousSurface = previewSurface
+            if (previousSurface !== surface) {
+                previewSurface = null
+            }
+            myGeneration = generationCounter.get()
+        }
+
+        if (previousSurface != null && previousSurface !== surface) {
+            runCatching { currentEngine.detachPreviewSurface(previousSurface) }
+        }
+        val attached =
+            runCatching { currentEngine.attachPreviewSurface(surface, width, height) }.getOrElse { false }
+        if (!attached) {
+            synchronized(lock) {
+                if (previewSurface === surface) previewSurface = null
+            }
+            return false
+        }
+
+        val stillActive: Boolean
+        synchronized(lock) {
+            stillActive =
+                generationCounter.get() == myGeneration &&
+                engine === currentEngine &&
+                isPreviewAttachableState(state)
+            if (stillActive) {
+                previewSurface = surface
+            }
+        }
+        if (!stillActive) {
+            runCatching { currentEngine.detachPreviewSurface(surface) }
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Detaches the active preview surface (if any) without stopping the video source or active
+     * RTMP stream. Idempotent and R28-compliant (engine call happens strictly outside [lock]).
+     */
+    fun detachPreview() {
+        val currentEngine: StreamEngine?
+        val currentSurface: Surface?
+        synchronized(lock) {
+            currentEngine = engine
+            currentSurface = previewSurface
+            previewSurface = null
+        }
+        if (currentEngine != null && currentSurface != null) {
+            runCatching { currentEngine.detachPreviewSurface(currentSurface) }
+        }
+    }
+
+    /**
+     * Reports a failure detected OUTSIDE RootEncoder's own ConnectChecker callbacks -- today,
+     * only a mid-stream USB detach of the active UVC device (`UsbHotplugController`, Task 6).
+     * Captures and releases whatever engine is live, stops the sampler, and reports [code]/[detail]
+     * as an ERROR exactly like the three ConnectChecker terminal paths below -- so Dart's
+     * ReconnectPolicy and StatusPanel see one consistent failure shape regardless of which layer
+     * detected it.
+     *
+     * A no-op when nothing is prepared/running (state already IDLE/ERROR): a detach of a device
+     * that was never the active video source, or one arriving after the user already tapped
+     * Stop, must not conjure a spurious error out of an idle pipeline.
+     */
+    fun reportExternalFailure(
+        code: GazerErrorCode,
+        detail: String?,
+    ) {
+        val teardown: EngineTeardown
+        val shouldReport: Boolean
+        synchronized(lock) {
+            shouldReport = state != NativePipelineState.IDLE && state != NativePipelineState.ERROR
+            if (shouldReport) {
+                generationCounter.incrementAndGet()
+                teardown = EngineTeardown(engine, previewSurface)
+                engine = null
+                previewSurface = null
+                bitrateAdapter = null
+                activeVideoDeviceId = null
+                state = NativePipelineState.ERROR
+            } else {
+                teardown = EngineTeardown(null, null)
+            }
+        }
+        if (!shouldReport) return
+        statsSampler.stop()
+        releaseEngine(teardown)
+        listener.onState(NativePipelineState.ERROR, code, detail)
+    }
+
+    private fun isPreviewAttachableState(s: NativePipelineState): Boolean =
+        s == NativePipelineState.READY || s == NativePipelineState.CONNECTING || s == NativePipelineState.STREAMING
+
+    /**
+     * Detaches any attached preview surface and camera PiP overlay BEFORE stopping/releasing
+     * [teardown]'s engine (R28: called outside [lock]).
+     */
+    private fun releaseEngine(
+        teardown: EngineTeardown,
+        stopStreamFirst: Boolean = false,
+    ) {
+        val targetEngine = teardown.engine ?: return
+        teardown.previewSurface?.let { surface ->
+            runCatching { targetEngine.detachPreviewSurface(surface) }
+        }
+        runCatching { targetEngine.detachPipOverlay() }
+        if (stopStreamFirst) {
+            runCatching { targetEngine.stopStream() }
+        }
+        runCatching { targetEngine.release() }
+    }
+
     private fun validate(config: StreamConfig): String? {
         if (config.width <= 0 || config.height <= 0) return "width/height must be positive"
         if (config.width % 2 != 0L || config.height % 2 != 0L) return "width/height must be divisible by 2"
         if (config.fps !in 1L..120L) return "fps out of range: ${config.fps}"
         if (config.videoBitrateKbps <= 0) return "videoBitrateKbps must be positive"
         if (config.audioBitrateKbps <= 0) return "audioBitrateKbps must be positive"
-        return null
+        return validatePipCombination(config.videoDeviceId, config.pipVideoDeviceId)
     }
 
     /** Transitions to ERROR under the lock, then notifies the listener outside it. */
@@ -321,12 +549,14 @@ class GazerPipeline(
      * a still-referenced, un-released engine. Used by the three RootEncoder callbacks that report
      * a terminal failure: onConnectionFailed, onDisconnect (streaming case), onAuthError.
      */
-    private fun captureEngineForErrorRelease(): StreamEngine? {
-        val captured: StreamEngine?
+    private fun captureEngineForErrorRelease(): EngineTeardown {
+        val captured: EngineTeardown
         synchronized(lock) {
-            captured = engine
+            captured = EngineTeardown(engine, previewSurface)
             engine = null
+            previewSurface = null
             bitrateAdapter = null
+            activeVideoDeviceId = null
             state = NativePipelineState.ERROR
         }
         return captured
@@ -353,33 +583,41 @@ class GazerPipeline(
     }
 
     override fun onConnectionFailed(reason: String) {
-        val engineToRelease = captureEngineForErrorRelease()
+        val teardown = captureEngineForErrorRelease()
         statsSampler.stop()
-        runCatching { engineToRelease?.release() }
+        releaseEngine(teardown)
         listener.onState(NativePipelineState.ERROR, ErrorMapper.fromReason(reason), reason)
     }
 
     override fun onDisconnect() {
         val wasStreaming: Boolean
         val alreadyFailed: Boolean
-        var engineToRelease: StreamEngine? = null
+        var teardown = EngineTeardown(null, null)
         synchronized(lock) {
             wasStreaming = state == NativePipelineState.STREAMING
             alreadyFailed = state == NativePipelineState.ERROR
             if (wasStreaming) {
-                engineToRelease = engine
+                teardown = EngineTeardown(engine, previewSurface)
                 engine = null
+                previewSurface = null
                 bitrateAdapter = null
+                activeVideoDeviceId = null
                 state = NativePipelineState.ERROR
             } else if (!alreadyFailed) {
+                teardown = EngineTeardown(engine, previewSurface)
+                engine = null
+                previewSurface = null
+                bitrateAdapter = null
+                activeVideoDeviceId = null
                 state = NativePipelineState.IDLE
             }
         }
         statsSampler.stop()
         if (wasStreaming) {
-            runCatching { engineToRelease?.release() }
+            releaseEngine(teardown)
             listener.onState(NativePipelineState.ERROR, GazerErrorCode.RTMP_DISCONNECTED, "RootEncoder onDisconnect while streaming")
         } else if (!alreadyFailed) {
+            releaseEngine(teardown)
             listener.onState(NativePipelineState.IDLE)
         }
         // alreadyFailed: RootEncoder always follows a terminal onConnectionFailed/onAuthError with
@@ -398,10 +636,10 @@ class GazerPipeline(
     }
 
     override fun onAuthError() {
-        val engineToRelease = captureEngineForErrorRelease()
+        val teardown = captureEngineForErrorRelease()
         statsSampler.stop()
         listener.onAuthResult(false)
-        runCatching { engineToRelease?.release() }
+        releaseEngine(teardown)
         listener.onState(NativePipelineState.ERROR, GazerErrorCode.RTMP_AUTH_FAILED, "RootEncoder onAuthError")
     }
 

@@ -1,0 +1,77 @@
+# File-scoped Trivy exceptions (never repo-wide).
+#
+# SUPPRESSION POLICY (owner directive, 2026-09-08): a no-fix or upstream-blocked
+# finding gets a TWO WEEK review-by date (`expired_at: YYYY-MM-DD` and
+# `Review by <date>`), not a multi-month or open-ended one. When re-triaging,
+# re-run `trivy fs` without `--ignorefile` (or after `expired_at`) and verify
+# whether upstream `semgrep` has relaxed its transitive dependency pins before
+# extending.
+#
+# --- 1. semgrep transitive pins in tooling/security/requirements.txt ---------
+# `semgrep` (1.187.0, latest on PyPI as of 2026-11-30; pinned in
+# tooling/security/requirements.in) hard-pins `mcp==1.29.0`,
+# `opentelemetry-api~=1.37.0` (`>=1.37.0,<1.38.0`), and `wcmatch~=8.3`
+# (`>=8.3,<9.0`) in its wheel metadata:
+#   - mcp 1.29.0 carries five advisories (fixed in mcp 1.30.0 / 2.2.0):
+#       CVE-2026-115563 (HIGH: OAuth client credential redirection)
+#       CVE-2026-116684 (MEDIUM: auth bypass via missing token audience validation)
+#       CVE-2026-116685 (MEDIUM: info disclosure via cross-origin HTTP redirects)
+#       CVE-2026-116686 (MEDIUM: DoS via schema reference resolution)
+#       CVE-2026-59951  (MEDIUM: DoS via session memory exhaustion in streamable HTTP)
+#   - opentelemetry-api 1.37.0 carries two MEDIUM advisories (fixed in 1.45.1 / 1.45.2):
+#       CVE-2026-114603 (DoS via regex backtracking in header parsing)
+#       CVE-2026-126360 (DoS via regex backtracking)
+#   - wcmatch 8.5.2 carries one MEDIUM advisory (fixed in 11.2):
+#       CVE-2026-132276 (wildcard file-name matching)
+#
+# Bumping any of these three packages in `tooling/security/requirements.in` is
+# rejected by `uv pip compile` because `semgrep==1.187.0` declares incompatible
+# upper bounds. Furthermore, `semgrep` is invoked strictly as a local/CI
+# static-analysis CLI (`semgrep --config ... --error .`) against trusted repo
+# paths — neither MCP client/server transports nor OTel header parsing is
+# reachable in this execution path.
+#
+# Added 2026-11-30. Review by 2026-12-14 (exp:2026-12-14) — drop once upstream
+# `semgrep` relaxes its `mcp` (>=1.30.0), `opentelemetry-api` (>=1.45.2), and
+# `wcmatch` (>=11.2) version constraints.
+vulnerabilities:
+  - id: CVE-2026-115563
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "mcp==1.29.0 hard-pinned by semgrep 1.187.0; CLI static-analysis only, MCP OAuth client unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-116684
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "mcp==1.29.0 hard-pinned by semgrep 1.187.0; CLI static-analysis only, MCP server transport unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-116685
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "mcp==1.29.0 hard-pinned by semgrep 1.187.0; CLI static-analysis only, MCP client redirect handling unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-116686
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "mcp==1.29.0 hard-pinned by semgrep 1.187.0; CLI static-analysis only, MCP schema resolution unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-59951
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "mcp==1.29.0 hard-pinned by semgrep 1.187.0; CLI static-analysis only, streamable HTTP session handling unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-114603
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "opentelemetry-api==1.37.0 pinned ~=1.37.0 by semgrep 1.187.0; CLI static-analysis only, OTel header parsing unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-126360
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "opentelemetry-api==1.37.0 pinned ~=1.37.0 by semgrep 1.187.0; CLI static-analysis only, OTel regex header parsing unreachable. Review by 2026-12-14 (exp:2026-12-14)."
+  - id: CVE-2026-132276
+    paths:
+      - "tooling/security/requirements.txt"
+    expired_at: 2026-12-14
+    statement: "wcmatch==8.5.2 pinned ~=8.3 by semgrep 1.187.0; CLI static-analysis only on trusted repo paths. Review by 2026-12-14 (exp:2026-12-14)."

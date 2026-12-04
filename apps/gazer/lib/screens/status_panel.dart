@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config/flag_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../models/gazer_settings.dart';
 import '../models/license_state.dart';
@@ -23,6 +24,7 @@ import '../providers/telemetry_provider.dart';
 import '../providers/update_provider.dart';
 import '../services/feature_flags.dart';
 import '../services/pipeline_controller.dart';
+import '../services/source_selector.dart';
 import '../telemetry/gazer_telemetry.dart';
 import '../widgets/masked_text.dart';
 
@@ -82,6 +84,81 @@ String formatPanelDuration(Duration d) {
   return '${seconds}s';
 }
 
+/// Mutable accumulator used by [formatDetectedUvcSummary] to deduplicate dual
+/// Camera2 + libuvc entries for the same USB capture card `(vendorId, productId)`.
+class _DetectedUvcGroup {
+  _DetectedUvcGroup({
+    required this.fallbackId,
+    required this.vendorId,
+    required this.productId,
+  });
+
+  final String fallbackId;
+  final int? vendorId;
+  final int? productId;
+  String? name;
+  bool hasCamera2 = false;
+  bool hasLibuvc = false;
+}
+
+/// Formats detected UVC capture cards into a concise diagnostic summary.
+///
+/// Entries sharing a non-null `(vendorId, productId)` pair are grouped into one
+/// device entry listing unique detected backends in stable order (`Camera2`,
+/// `libuvc`, joined with `' + '`); entries with null VID/PID stay separate by
+/// `id`. Appends lowercase 4-hex `VID:PID` when both IDs are present.
+String formatDetectedUvcSummary(
+  AppLocalizations l10n,
+  List<VideoDevice> uvcDevices,
+) {
+  final Map<Object, _DetectedUvcGroup> groups = <Object, _DetectedUvcGroup>{};
+  for (final VideoDevice device in uvcDevices) {
+    if (!SourceSelector.isUvcKind(device.kind)) continue;
+    final int? vid = device.vendorId;
+    final int? pid = device.productId;
+    final Object key = (vid != null && pid != null)
+        ? (vid, pid)
+        : 'id:${device.id}';
+    final _DetectedUvcGroup group = groups.putIfAbsent(
+      key,
+      () => _DetectedUvcGroup(
+        fallbackId: device.id,
+        vendorId: vid != null && pid != null ? vid : null,
+        productId: vid != null && pid != null ? pid : null,
+      ),
+    );
+    final String trimmed = device.name.trim();
+    if (group.name == null && trimmed.isNotEmpty) {
+      group.name = trimmed;
+    }
+    if (device.kind == VideoDeviceKind.uvcCamera2) {
+      group.hasCamera2 = true;
+    } else if (device.kind == VideoDeviceKind.uvcLibuvc) {
+      group.hasLibuvc = true;
+    }
+  }
+
+  return groups.values
+      .map((_DetectedUvcGroup group) {
+        final String displayName = group.name ?? group.fallbackId;
+        final List<String> backends = <String>[
+          if (group.hasCamera2) l10n.statusPanelUvcBackendCamera2Label,
+          if (group.hasLibuvc) l10n.statusPanelUvcBackendLibuvcLabel,
+        ];
+        final String backendText = backends.join(' + ');
+        final int? vid = group.vendorId;
+        final int? pid = group.productId;
+        if (vid != null && pid != null) {
+          final String vidPid =
+              '${vid.toRadixString(16).padLeft(4, '0')}:'
+              '${pid.toRadixString(16).padLeft(4, '0')}';
+          return '$displayName ($backendText · $vidPid)';
+        }
+        return '$displayName ($backendText)';
+      })
+      .join(', ');
+}
+
 /// Full diagnostic panel: camera/UVC/stream state, connection details
 /// (secrets masked via [MaskedText]), live stats, connectivity, license
 /// status, update notice, and foreground-service state.
@@ -129,6 +206,7 @@ class StatusPanel extends ConsumerWidget {
         ref.watch(pipelineStateProvider).value ?? controller.current;
     final StreamStats stats =
         ref.watch(streamStatsProvider).value ?? StreamStats.zero();
+    final PrepareResult? negotiated = ref.watch(negotiatedFormatProvider).value;
     final bool online = ref.watch(isOnlineProvider).value ?? false;
     final AsyncValue<LicenseState> licenseAsync = ref.watch(licenseProvider);
     final FeatureFlags flags = ref.watch(featureFlagsProvider);
@@ -142,6 +220,7 @@ class StatusPanel extends ConsumerWidget {
     final TelemetryHealth telemetryHealth = ref.watch(telemetryHealthProvider);
 
     final String? selectedDeviceId = ref.watch(selectedDeviceProvider);
+    final String? rawPipCameraId = ref.watch(selectedPipCameraProvider);
 
     final bool cameraOn = state is! IdleState && state is! ErrorState;
     // The device the user actually picked, not simply the first enumerated
@@ -156,6 +235,52 @@ class StatusPanel extends ConsumerWidget {
       }
     }
     final String? deviceLabel = cameraOn ? selectedDevice?.name : null;
+    final bool uvcSelected = SourceSelector.isUvcKind(selectedDevice?.kind);
+    final bool uvcOn = uvcSelected && cameraOn;
+    final List<VideoDevice> detectedUvc = devices
+        .where((VideoDevice d) => SourceSelector.isUvcKind(d.kind))
+        .toList(growable: false);
+    final String uvcBackend = selectedDevice?.kind == VideoDeviceKind.uvcLibuvc
+        ? l10n.statusPanelUvcBackendLibuvcLabel
+        : l10n.statusPanelUvcBackendCamera2Label;
+    final String? rawNegotiatedFormat = negotiated?.negotiatedFormat?.trim();
+    final String uvcText;
+    if (uvcOn &&
+        state is StreamingState &&
+        negotiated?.negotiatedWidth != null &&
+        negotiated?.negotiatedHeight != null &&
+        negotiated?.negotiatedFps != null) {
+      uvcText = l10n.statusPanelUvcStreamingLabel(
+        selectedDevice!.name,
+        uvcBackend,
+        rawNegotiatedFormat != null && rawNegotiatedFormat.isNotEmpty
+            ? '$rawNegotiatedFormat ${negotiated!.negotiatedWidth}x${negotiated.negotiatedHeight}@${negotiated.negotiatedFps}'
+            : '${negotiated!.negotiatedWidth}x${negotiated.negotiatedHeight}@${negotiated.negotiatedFps}',
+      );
+    } else if (uvcOn) {
+      uvcText = l10n.statusPanelUvcConnectedLabel(
+        selectedDevice!.name,
+        uvcBackend,
+      );
+    } else if (detectedUvc.isNotEmpty) {
+      final String summary = formatDetectedUvcSummary(l10n, detectedUvc);
+      uvcText = flags.isEnabled(FlagKeys.uvcCapture)
+          ? l10n.statusPanelUvcDetectedLabel(summary)
+          : l10n.statusPanelUvcDetectedFlagOffLabel(summary);
+    } else {
+      uvcText = l10n.statusPanelUvcNotConnectedLabel;
+    }
+    final String? pipDeviceId =
+        (uvcSelected &&
+            rawPipCameraId != null &&
+            devices.any((VideoDevice d) => d.id == rawPipCameraId))
+        ? rawPipCameraId
+        : null;
+    final String pipOverlayText = switch (pipDeviceId) {
+      'camera:front' => l10n.sourceFrontCameraLabel,
+      'camera:back' => l10n.sourceBackCameraLabel,
+      _ => l10n.pipCameraOffLabel,
+    };
     final Uri? url = settings == null
         ? null
         : Uri.tryParse(settings.target.url);
@@ -181,8 +306,11 @@ class StatusPanel extends ConsumerWidget {
             _row(
               context,
               l10n.statusPanelUvcLabel,
-              l10n.statusPanelUvcNotConnectedLabel,
+              uvcText,
+              maxLines: (uvcOn || detectedUvc.isNotEmpty) ? 3 : 1,
             ),
+            if (uvcSelected)
+              _row(context, l10n.statusPanelPipCameraLabel, pipOverlayText),
             _row(
               context,
               l10n.statusPanelStreamLabel,
@@ -354,18 +482,27 @@ class StatusPanel extends ConsumerWidget {
   /// user/server-controlled length (e.g. `statusPanelUvcNotConnectedLabel`,
   /// a connection host) — an unconstrained trailing [Text] would throw a
   /// `RenderFlex overflowed` assertion rather than gracefully truncating.
-  Widget _row(BuildContext context, String label, String value) {
+  Widget _row(
+    BuildContext context,
+    String label,
+    String value, {
+    int maxLines = 1,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
+        crossAxisAlignment: maxLines > 1
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
         children: <Widget>[
           Expanded(child: Text(label)),
           const SizedBox(width: 8),
           Flexible(
+            flex: maxLines > 1 ? 2 : 1,
             child: Text(
               value,
               textAlign: TextAlign.end,
-              maxLines: 1,
+              maxLines: maxLines,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodyMedium,
             ),

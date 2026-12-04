@@ -76,6 +76,12 @@ class AudioDevice {
 class StreamConfig {
   late String videoDeviceId;
   late String audioDeviceId;
+
+  /// Optional built-in camera ID (`'camera:front'` or `'camera:back'`)
+  /// rendered as a bottom-left PiP overlay when a UVC capture device is the
+  /// primary [videoDeviceId]; `null` when PiP is off or when a built-in camera
+  /// is the primary full-screen source.
+  String? pipVideoDeviceId;
   late int width;
   late int height;
   late int fps;
@@ -156,6 +162,18 @@ abstract class GazerHostApi {
 
   /// Returns the native pipeline's current state synchronously.
   NativePipelineState getState();
+
+  /// Attaches an additive live output preview surface sized [width]x[height]
+  /// to the active native pipeline and returns its Flutter texture ID, or
+  /// `null` if no session is active or preview attachment fails. Never
+  /// disrupts a live RTMP stream.
+  @async
+  int? attachPreview(int width, int height);
+
+  /// Detaches and releases the active preview surface (if any) without
+  /// stopping the video source or live RTMP stream. Idempotent.
+  @async
+  void detachPreview();
 }
 
 /// Events the native pipeline pushes to Dart (Kotlin -> Dart).

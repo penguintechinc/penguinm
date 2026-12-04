@@ -2,10 +2,11 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../config/constants.dart';
 import '../models/update_info.dart';
 
-/// Polls GitHub Releases for `penguintechinc/waddlebot` and reports the
-/// newest `gazer-vX.Y.Z` tag, if it is newer than [currentVersion].
+/// Polls GitHub Releases for `penguintechinc/penguinm` and reports the
+/// newest `gazer/vX.Y.Z` tag, if it is newer than [currentVersion].
 ///
 /// Non-blocking, startup-only in the app shell; any failure (network,
 /// malformed body, unparseable tags) resolves to `null` rather than
@@ -14,8 +15,7 @@ class UpdateChecker {
   UpdateChecker({
     required this._client,
     required this.currentVersion,
-    this.releasesUrl =
-        'https://api.github.com/repos/penguintechinc/waddlebot/releases',
+    this.releasesUrl = kGithubReleasesUrl,
   });
 
   final http.Client _client;
@@ -26,14 +26,16 @@ class UpdateChecker {
   /// GitHub Releases API endpoint to poll.
   final String releasesUrl;
 
-  static final RegExp _tagPattern = RegExp(r'^gazer-v(\d+)\.(\d+)\.(\d+)$');
+  static const String _tagPrefix = 'gazer/v';
+  static final RegExp _tagPattern = RegExp(r'^gazer/v(\d+)\.(\d+)\.(\d+)$');
   static final RegExp _semverPrefix = RegExp(r'^(\d+)\.(\d+)\.(\d+)');
 
-  /// Returns [UpdateInfo] for the newest `gazer-v*` release strictly newer
+  /// Returns [UpdateInfo] for the newest `gazer/v*` release strictly newer
   /// than [currentVersion], or `null` when up to date or on any error.
   Future<UpdateInfo?> check() async {
     try {
       final response = await _client.get(Uri.parse(releasesUrl));
+      if (response.statusCode != 200) return null;
       final releases = jsonDecode(response.body) as List<dynamic>;
 
       String? bestTag;
@@ -66,7 +68,7 @@ class UpdateChecker {
       }
 
       return UpdateInfo(
-        latestVersion: bestTag.substring('gazer-v'.length),
+        latestVersion: bestTag.substring(_tagPrefix.length),
         currentVersion: currentVersion,
         releaseUrl: Uri.parse(bestUrl),
       );

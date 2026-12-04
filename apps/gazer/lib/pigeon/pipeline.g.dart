@@ -271,6 +271,7 @@ class StreamConfig {
   StreamConfig({
     required this.videoDeviceId,
     required this.audioDeviceId,
+    this.pipVideoDeviceId,
     required this.width,
     required this.height,
     required this.fps,
@@ -283,6 +284,12 @@ class StreamConfig {
   String videoDeviceId;
 
   String audioDeviceId;
+
+  /// Optional built-in camera ID (`'camera:front'` or `'camera:back'`)
+  /// rendered as a bottom-left PiP overlay when a UVC capture device is the
+  /// primary [videoDeviceId]; `null` when PiP is off or when a built-in camera
+  /// is the primary full-screen source.
+  String? pipVideoDeviceId;
 
   int width;
 
@@ -302,6 +309,7 @@ class StreamConfig {
     return <Object?>[
       videoDeviceId,
       audioDeviceId,
+      pipVideoDeviceId,
       width,
       height,
       fps,
@@ -321,13 +329,14 @@ class StreamConfig {
     return StreamConfig(
       videoDeviceId: result[0]! as String,
       audioDeviceId: result[1]! as String,
-      width: result[2]! as int,
-      height: result[3]! as int,
-      fps: result[4]! as int,
-      videoBitrateKbps: result[5]! as int,
-      adaptiveBitrate: result[6]! as bool,
-      audioBitrateKbps: result[7]! as int,
-      orientation: result[8]! as OutputOrientation,
+      pipVideoDeviceId: result[2] as String?,
+      width: result[3]! as int,
+      height: result[4]! as int,
+      fps: result[5]! as int,
+      videoBitrateKbps: result[6]! as int,
+      adaptiveBitrate: result[7]! as bool,
+      audioBitrateKbps: result[8]! as int,
+      orientation: result[9]! as OutputOrientation,
     );
   }
 
@@ -342,6 +351,7 @@ class StreamConfig {
     }
     return _deepEquals(videoDeviceId, other.videoDeviceId) &&
         _deepEquals(audioDeviceId, other.audioDeviceId) &&
+        _deepEquals(pipVideoDeviceId, other.pipVideoDeviceId) &&
         _deepEquals(width, other.width) &&
         _deepEquals(height, other.height) &&
         _deepEquals(fps, other.fps) &&
@@ -357,7 +367,7 @@ class StreamConfig {
 
   @override
   String toString() {
-    return 'StreamConfig(videoDeviceId: $videoDeviceId, audioDeviceId: $audioDeviceId, width: $width, height: $height, fps: $fps, videoBitrateKbps: $videoBitrateKbps, adaptiveBitrate: $adaptiveBitrate, audioBitrateKbps: $audioBitrateKbps, orientation: $orientation)';
+    return 'StreamConfig(videoDeviceId: $videoDeviceId, audioDeviceId: $audioDeviceId, pipVideoDeviceId: $pipVideoDeviceId, width: $width, height: $height, fps: $fps, videoBitrateKbps: $videoBitrateKbps, adaptiveBitrate: $adaptiveBitrate, audioBitrateKbps: $audioBitrateKbps, orientation: $orientation)';
   }
 }
 
@@ -891,6 +901,51 @@ class GazerHostApi {
       isNullValid: false,
     );
     return pigeonVar_replyValue! as NativePipelineState;
+  }
+
+  /// Attaches an additive live output preview surface sized [width]x[height]
+  /// to the active native pipeline and returns its Flutter texture ID, or
+  /// `null` if no session is active or preview attachment fails. Never
+  /// disrupts a live RTMP stream.
+  Future<int?> attachPreview(int width, int height) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.gazer.GazerHostApi.attachPreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[width, height],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as int?;
+  }
+
+  /// Detaches and releases the active preview surface (if any) without
+  /// stopping the video source or live RTMP stream. Idempotent.
+  Future<void> detachPreview() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.gazer.GazerHostApi.detachPreview$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 }
 

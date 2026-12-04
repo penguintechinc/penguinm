@@ -15,6 +15,10 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
+    <!-- required="false": M2's UVC capture-card path is optional - devices with no USB host
+         controller (or with the feature but no card ever attached) still run every M1 feature
+         unaffected. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Package visibility (Android 11+): without this, queryIntentActivities is filtered and
          canLaunchUrl() returns false for the release page, so the update checker's "Open" action
@@ -47,6 +51,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- M2: brings MainActivity to the foreground when a matching UVC capture card is
+                 plugged in, even if Gazer was not already running - the standard Android
+                 USB-accessory-attached launch pattern. Device match list: usb_device_filter.xml.
+                 Hot-plug detection while the app is already foregrounded is a separate,
+                 dynamically-registered BroadcastReceiver (Task 6) - this intent-filter only
+                 covers cold/background attach. -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
         </activity>
 
         <!-- Deliberately NO android:stopWithTask: per the Service.onTaskRemoved contract, setting

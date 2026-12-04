@@ -10,10 +10,12 @@ import '../models/stream_stats.dart';
 import '../models/validation_issue.dart';
 import '../pigeon/pipeline.g.dart';
 import '../telemetry/gazer_telemetry.dart';
+import 'audio_source_selector.dart';
 import 'feature_flags.dart';
 import 'gazer_log.dart';
 import 'native_event_bridge.dart';
 import 'reconnect_policy.dart';
+import 'source_selector.dart';
 import 'target_validator.dart';
 
 /// Owns the Dart-side state machine on top of the native pipeline:
@@ -43,6 +45,8 @@ class PipelineController {
       StreamController<PipelineState>.broadcast();
   final StreamController<StreamStats> _statsController =
       StreamController<StreamStats>.broadcast();
+  final StreamController<PrepareResult?> _negotiatedFormatController =
+      StreamController<PrepareResult?>.broadcast();
 
   late final StreamSubscription<StateEvent> _stateSub;
   late final StreamSubscription<StatsSample> _statsSub;
@@ -57,6 +61,18 @@ class PipelineController {
   /// (`GazerPipeline.onConnectionFailed`), so `start()` alone on the next
   /// attempt is rejected from a non-READY state and the retry never happens.
   StreamConfig? _pendingConfig;
+
+  /// The selected video device's kind for the current/most recent session,
+  /// used only as the `videoSource` attribute on the `gazer.pipeline.state_change`
+  /// counter (see [_emit]); cleared in [stop].
+  VideoDeviceKind? _videoSourceKind;
+
+  /// The most recent successful `prepare()`'s negotiated geometry, or null
+  /// when nothing has been prepared this session (or the session ended).
+  /// Exposed for `StatusPanel`'s UVC row — the raw request is already known
+  /// to Dart via [GazerSettings.quality]; this is what the native side
+  /// actually negotiated, which can differ for a UVC device.
+  PrepareResult? _currentNegotiatedFormat;
   int _reconnectAttempt = 0;
   bool _cancelled = false;
   bool _isDisposed = false;
@@ -103,8 +119,22 @@ class PipelineController {
   /// Every [StreamStats] update after subscription.
   Stream<StreamStats> get stats => _statsController.stream;
 
+  /// Every negotiated-format update after subscription (most recent value
+  /// not replayed to a late subscriber — combine with [currentNegotiatedFormat]
+  /// at the call site, same pattern as [state]/[current]).
+  Stream<PrepareResult?> get negotiatedFormat =>
+      _negotiatedFormatController.stream;
+
+  /// The most recent successful prepare's negotiated geometry, synchronously.
+  PrepareResult? get currentNegotiatedFormat => _currentNegotiatedFormat;
+
   /// Validates [settings], builds a [StreamConfig], and starts streaming
   /// to `TargetValidator.effectiveUrl(settings.target)`.
+  ///
+  /// When [videoDeviceId] is a UVC capture device and [pipVideoDeviceId] is
+  /// `'camera:front'` or `'camera:back'`, forwards [pipVideoDeviceId] into
+  /// [StreamConfig.pipVideoDeviceId]; otherwise strips it to `null` so phone
+  /// camera streams stay full screen and invalid PiP IDs never reach native.
   ///
   /// Throws [ArgumentError] if [TargetValidator.validate] reports any
   /// issue, if [videoDeviceId] is not one of [devices], or if credentials
@@ -126,6 +156,8 @@ class PipelineController {
     required String videoDeviceId,
     required FeatureFlags flags,
     OutputOrientation orientation = OutputOrientation.landscape,
+    List<AudioDevice> audioDevices = const <AudioDevice>[],
+    String? pipVideoDeviceId,
   }) async {
     if (_isDisposed) return;
     if (_goingLive) {
@@ -173,20 +205,39 @@ class PipelineController {
       _bitrateSampleCount = 0;
       _statsSnapshot = StreamStats.zero();
       _statsController.add(_statsSnapshot);
+      if (_currentNegotiatedFormat != null) {
+        _currentNegotiatedFormat = null;
+        _negotiatedFormatController.add(null);
+      }
 
+      final VideoDeviceKind? videoKind = _kindOf(devices, videoDeviceId);
+      final bool allowPip =
+          SourceSelector.isUvcKind(videoKind) &&
+          (pipVideoDeviceId == 'camera:front' ||
+              pipVideoDeviceId == 'camera:back');
+      final String? effectivePipDeviceId = allowPip ? pipVideoDeviceId : null;
+      final OutputOrientation effectiveOrientation =
+          SourceSelector.isUvcKind(videoKind)
+          ? OutputOrientation.landscape
+          : orientation;
       final adaptive =
           settings.quality.adaptiveBitrate &&
           flags.isEnabled(FlagKeys.adaptiveBitrate);
       final config = StreamConfig(
         videoDeviceId: videoDeviceId,
-        audioDeviceId: _audioDeviceIdFor(settings.audio),
+        audioDeviceId: const AudioSourceSelector().deviceIdFor(
+          choice: settings.audio,
+          selectedVideoKind: videoKind,
+          audioDevices: audioDevices,
+        ),
+        pipVideoDeviceId: effectivePipDeviceId,
         width: settings.quality.resolution.width,
         height: settings.quality.resolution.height,
         fps: settings.quality.frameRate.value,
         videoBitrateKbps: settings.quality.videoBitrateKbps,
         adaptiveBitrate: adaptive,
         audioBitrateKbps: kAudioBitrateKbps,
-        orientation: orientation,
+        orientation: effectiveOrientation,
       );
 
       final sendCredentials = flags.isEnabled(FlagKeys.rtmpAuth);
@@ -201,6 +252,7 @@ class PipelineController {
         'host': Uri.tryParse(target.url)?.host ?? '',
       });
 
+      _videoSourceKind = videoKind;
       _emit(const PreparingState());
       _pendingConfig = config;
       final Span prepareSpan = GazerTelemetry.startSpan(
@@ -228,6 +280,8 @@ class PipelineController {
       // during the prepare round trip), but the asymmetry becomes a bug
       // the first time the UI offers a way out of Preparing.
       if (_isDisposed || _cancelled || epoch != _sessionEpoch) return;
+      _currentNegotiatedFormat = result;
+      _negotiatedFormatController.add(result);
       _emit(const ReadyState());
       _emit(const ConnectingState());
       _connectingStartedAt = DateTime.now();
@@ -258,6 +312,9 @@ class PipelineController {
   /// neither Go Live nor Stop — an unusable app until it is force-quit.
   Future<void> stop() async {
     _cancelled = true;
+    _videoSourceKind = null;
+    _currentNegotiatedFormat = null;
+    if (!_isDisposed) _negotiatedFormatController.add(null);
     _reconnecting = false;
     _sessionEpoch += 1;
     _emit(const StoppingState());
@@ -343,17 +400,14 @@ class PipelineController {
     );
   }
 
-  /// M1 has no UVC/USB audio path: `usbAudio` and `auto` both resolve to
-  /// the phone mic; `silence` resolves to the muted source.
-  String _audioDeviceIdFor(AudioSourceChoice choice) {
-    switch (choice) {
-      case AudioSourceChoice.auto:
-      case AudioSourceChoice.mic:
-      case AudioSourceChoice.usbAudio:
-        return 'audio:mic';
-      case AudioSourceChoice.silence:
-        return 'audio:silence';
+  /// The kind of the device in [devices] whose id is [videoDeviceId], or
+  /// null if none matches (defensive only — `goLive`'s own validation above
+  /// already rejects an unknown [videoDeviceId] before this is ever called).
+  VideoDeviceKind? _kindOf(List<VideoDevice> devices, String videoDeviceId) {
+    for (final VideoDevice d in devices) {
+      if (d.id == videoDeviceId) return d.kind;
     }
+    return null;
   }
 
   void _onNativeStateEvent(StateEvent event) {
@@ -480,6 +534,8 @@ class PipelineController {
         );
         return;
       }
+      _currentNegotiatedFormat = result;
+      _negotiatedFormatController.add(result);
       _connectingStartedAt = DateTime.now();
       _emit(const ConnectingState());
       final StreamTarget retryTarget = _pendingTarget!;
@@ -563,6 +619,7 @@ class PipelineController {
     GazerTelemetry.counter('gazer.pipeline.state_change', <String, Object?>{
       'from': _current.runtimeType.toString(),
       'to': next.runtimeType.toString(),
+      if (_videoSourceKind != null) 'videoSource': _videoSourceKind!.name,
     });
     if (next is StreamingState && _connectingStartedAt != null) {
       final latencyMs = DateTime.now()
@@ -578,7 +635,7 @@ class PipelineController {
     _stateController.add(next);
   }
 
-  /// Cancels native-event subscriptions and closes both broadcast streams.
+  /// Cancels native-event subscriptions and closes every broadcast stream.
   ///
   /// Sets [_isDisposed] before tearing anything down, so a reconnect retry
   /// already in flight (waiting on the injected sleeper) becomes a no-op
@@ -592,5 +649,6 @@ class PipelineController {
     _statsSub.cancel();
     _stateController.close();
     _statsController.close();
+    _negotiatedFormatController.close();
   }
 }

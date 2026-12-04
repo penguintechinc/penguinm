@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,9 @@ import 'package:gazer/services/native_event_bridge.dart';
 import 'package:gazer/services/pipeline_controller.dart';
 import 'package:gazer/services/reconnect_policy.dart';
 import 'package:gazer/telemetry/gazer_telemetry.dart';
+import 'package:gazer/telemetry/telemetry_config.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import '../helpers/fake_host_api.dart';
 
@@ -992,6 +996,507 @@ void main() {
         bridge.onStateChanged(StateEvent(state: NativePipelineState.ready));
         await Future<void>.delayed(Duration.zero);
         expect(controller.current, isA<ReadyState>());
+      },
+    );
+  });
+
+  group('audio source selection (M2)', () {
+    // Not `const`: the Pigeon-generated VideoDevice/AudioDevice classes have
+    // plain (non-const) constructors, so neither these instances nor a list
+    // literal containing them can be `const`.
+    final uvcDevice = VideoDevice(
+      id: 'camera:uvc:2',
+      kind: VideoDeviceKind.uvcCamera2,
+      name: 'USB capture card',
+    );
+    final usbAudio = AudioDevice(
+      id: 'audio:usb',
+      kind: AudioDeviceKind.usbAudio,
+      name: 'USB audio',
+    );
+
+    test(
+      'goLive resolves audio:usb when audio is auto, a UVC device is selected, and USB audio is present',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.auto),
+          devices: [uvcDevice],
+          videoDeviceId: 'camera:uvc:2',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+        );
+
+        expect(host.prepareCalls.single.audioDeviceId, 'audio:usb');
+      },
+    );
+
+    test(
+      'goLive falls back to audio:mic when USB audio is explicitly chosen but absent',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.usbAudio),
+          devices: [backCamera],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+          // audioDevices omitted -- defaults to empty, no USB audio present.
+        );
+
+        expect(host.prepareCalls.single.audioDeviceId, 'audio:mic');
+      },
+    );
+
+    test(
+      'goLive keeps audio:mic for auto when the selected device is the phone camera, even with USB audio present',
+      () async {
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+        );
+
+        expect(host.prepareCalls.single.audioDeviceId, 'audio:mic');
+      },
+    );
+
+    test(
+      'state_change counter carries videoSource attribute during an active session and omits it after stop',
+      () async {
+        final List<Map<String, String>> stateChangeAttrs =
+            <Map<String, String>>[];
+        GazerTelemetry.init(
+          const TelemetryConfig(
+            endpoint: 'http://127.0.0.1:4318',
+            protocol: 'http/json',
+            headers: <String, String>{},
+            serviceName: 'gazer-test',
+            serviceVersion: '0.0.0',
+            deploymentEnvironment: 'test',
+          ),
+          client: MockClient((http.Request request) async {
+            if (request.url.path == '/v1/metrics') {
+              final Map<String, dynamic> decoded =
+                  jsonDecode(request.body) as Map<String, dynamic>;
+              for (final dynamic rm in decoded['resourceMetrics'] as List) {
+                for (final dynamic sm
+                    in (rm as Map<String, dynamic>)['scopeMetrics'] as List) {
+                  for (final dynamic metric
+                      in (sm as Map<String, dynamic>)['metrics'] as List) {
+                    final Map<String, dynamic> m =
+                        metric as Map<String, dynamic>;
+                    if (m['name'] == 'gazer.pipeline.state_change') {
+                      final Map<String, dynamic> sum =
+                          m['sum'] as Map<String, dynamic>;
+                      for (final dynamic dp in sum['dataPoints'] as List) {
+                        final Map<String, String> attrs = <String, String>{};
+                        for (final dynamic a
+                            in (dp as Map<String, dynamic>)['attributes']
+                                as List) {
+                          final Map<String, dynamic> attr =
+                              a as Map<String, dynamic>;
+                          final Map<String, dynamic> val =
+                              attr['value'] as Map<String, dynamic>;
+                          attrs[attr['key'] as String] =
+                              val['stringValue'] as String;
+                        }
+                        stateChangeAttrs.add(attrs);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            return http.Response('', 200);
+          }),
+        );
+
+        await controller.goLive(
+          settingsWith(),
+          devices: [uvcDevice],
+          videoDeviceId: 'camera:uvc:2',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+        );
+        await controller.stop();
+        await GazerTelemetry.flush();
+
+        final preparingEvent = stateChangeAttrs.firstWhere(
+          (a) => a['to'] == 'PreparingState',
+        );
+        expect(preparingEvent['videoSource'], 'uvcCamera2');
+
+        final stoppingEvent = stateChangeAttrs.firstWhere(
+          (a) => a['to'] == 'StoppingState',
+        );
+        expect(stoppingEvent.containsKey('videoSource'), isFalse);
+      },
+    );
+  });
+
+  group('negotiated format (M2)', () {
+    test(
+      'currentNegotiatedFormat is populated after a successful prepare and cleared on stop',
+      () async {
+        host.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1280,
+          negotiatedHeight: 720,
+          negotiatedFps: 30,
+          negotiatedFormat: 'H264/AAC',
+        );
+        expect(controller.currentNegotiatedFormat, isNull);
+
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+        );
+
+        expect(controller.currentNegotiatedFormat?.negotiatedWidth, 1280);
+        expect(controller.currentNegotiatedFormat?.negotiatedHeight, 720);
+        expect(controller.currentNegotiatedFormat?.negotiatedFps, 30);
+
+        await controller.stop();
+        expect(controller.currentNegotiatedFormat, isNull);
+      },
+    );
+
+    test('negotiatedFormat stream emits the prepared result', () async {
+      host.prepareResult = PrepareResult(
+        ok: true,
+        negotiatedWidth: 640,
+        negotiatedHeight: 480,
+        negotiatedFps: 24,
+        negotiatedFormat: 'H264/AAC',
+      );
+      final events = <PrepareResult?>[];
+      final sub = controller.negotiatedFormat.listen(events.add);
+
+      await controller.goLive(
+        settingsWith(),
+        devices: [backCamera],
+        videoDeviceId: 'camera:back',
+        flags: flagsWith(),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events, hasLength(1));
+      expect(events.single?.negotiatedWidth, 640);
+      await sub.cancel();
+    });
+
+    test(
+      'reconnect re-prepare updates currentNegotiatedFormat and emits on negotiatedFormat',
+      () async {
+        host.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1920,
+          negotiatedHeight: 1080,
+          negotiatedFps: 60,
+          negotiatedFormat: 'H264/AAC',
+        );
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+        );
+        expect(controller.currentNegotiatedFormat?.negotiatedWidth, 1920);
+
+        final events = <PrepareResult?>[];
+        final sub = controller.negotiatedFormat.listen(events.add);
+
+        bridge.onStateChanged(
+          StateEvent(
+            state: NativePipelineState.error,
+            error: GazerErrorCode.rtmpConnectFailed,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        host.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1280,
+          negotiatedHeight: 720,
+          negotiatedFps: 30,
+          negotiatedFormat: 'H264/AAC',
+        );
+        sleeper.resolveNext();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(controller.currentNegotiatedFormat?.negotiatedWidth, 1280);
+        expect(controller.currentNegotiatedFormat?.negotiatedFps, 30);
+        expect(events, hasLength(1));
+        expect(events.single?.negotiatedWidth, 1280);
+        await sub.cancel();
+      },
+    );
+
+    test(
+      'a fresh goLive after a prior error clears stale negotiated format before re-preparing',
+      () async {
+        host.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1280,
+          negotiatedHeight: 720,
+          negotiatedFps: 30,
+          negotiatedFormat: 'H264/AAC',
+        );
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+        );
+        expect(controller.currentNegotiatedFormat?.negotiatedWidth, 1280);
+
+        bridge.onStateChanged(
+          StateEvent(
+            state: NativePipelineState.error,
+            error: GazerErrorCode.usbDetached,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        host.prepareResult = PrepareResult(
+          ok: false,
+          error: GazerErrorCode.uvcNoUsableFormat,
+        );
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+        );
+
+        expect(controller.currentNegotiatedFormat, isNull);
+      },
+    );
+  });
+
+  group('uvcLibuvc path (M3)', () {
+    final libuvcDevice = VideoDevice(
+      id: 'usb:uvc:1002',
+      kind: VideoDeviceKind.uvcLibuvc,
+      name: 'UGREEN HDMI Capture',
+      vendorId: 0x3188,
+      productId: 0x1000,
+    );
+    final usbAudio = AudioDevice(
+      id: 'audio:usb',
+      kind: AudioDeviceKind.usbAudio,
+      name: 'USB audio',
+    );
+
+    test(
+      'goLive with uvcLibuvc follows USB audio, forces landscape, emits videoSource=uvcLibuvc, and exposes MJPEG negotiatedFormat',
+      () async {
+        final List<Map<String, String>> stateChangeAttrs =
+            <Map<String, String>>[];
+        GazerTelemetry.init(
+          const TelemetryConfig(
+            endpoint: 'http://127.0.0.1:4318',
+            protocol: 'http/json',
+            headers: <String, String>{},
+            serviceName: 'gazer-test',
+            serviceVersion: '0.0.0',
+            deploymentEnvironment: 'test',
+          ),
+          client: MockClient((http.Request request) async {
+            if (request.url.path == '/v1/metrics') {
+              final Map<String, dynamic> decoded =
+                  jsonDecode(request.body) as Map<String, dynamic>;
+              for (final dynamic rm in decoded['resourceMetrics'] as List) {
+                for (final dynamic sm
+                    in (rm as Map<String, dynamic>)['scopeMetrics'] as List) {
+                  for (final dynamic metric
+                      in (sm as Map<String, dynamic>)['metrics'] as List) {
+                    final Map<String, dynamic> m =
+                        metric as Map<String, dynamic>;
+                    if (m['name'] == 'gazer.pipeline.state_change') {
+                      final Map<String, dynamic> sum =
+                          m['sum'] as Map<String, dynamic>;
+                      for (final dynamic dp in sum['dataPoints'] as List) {
+                        final Map<String, String> attrs = <String, String>{};
+                        for (final dynamic a
+                            in (dp as Map<String, dynamic>)['attributes']
+                                as List) {
+                          final Map<String, dynamic> attr =
+                              a as Map<String, dynamic>;
+                          final Map<String, dynamic> val =
+                              attr['value'] as Map<String, dynamic>;
+                          attrs[attr['key'] as String] =
+                              val['stringValue'] as String;
+                        }
+                        stateChangeAttrs.add(attrs);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            return http.Response('', 200);
+          }),
+        );
+
+        host.prepareResult = PrepareResult(
+          ok: true,
+          negotiatedWidth: 1280,
+          negotiatedHeight: 720,
+          negotiatedFps: 30,
+          negotiatedFormat: 'MJPEG',
+        );
+        final formats = <PrepareResult?>[];
+        final sub = controller.negotiatedFormat.listen(formats.add);
+
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.auto),
+          devices: [libuvcDevice],
+          videoDeviceId: 'usb:uvc:1002',
+          flags: flagsWith(),
+          orientation: OutputOrientation.portrait,
+          audioDevices: [usbAudio],
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(host.prepareCalls.single.videoDeviceId, 'usb:uvc:1002');
+        expect(host.prepareCalls.single.audioDeviceId, 'audio:usb');
+        expect(
+          host.prepareCalls.single.orientation,
+          OutputOrientation.landscape,
+        );
+        expect(controller.currentNegotiatedFormat?.negotiatedFormat, 'MJPEG');
+        expect(controller.currentNegotiatedFormat?.negotiatedWidth, 1280);
+        expect(controller.currentNegotiatedFormat?.negotiatedHeight, 720);
+        expect(controller.currentNegotiatedFormat?.negotiatedFps, 30);
+        expect(formats, hasLength(1));
+        expect(formats.single?.negotiatedFormat, 'MJPEG');
+
+        await controller.stop();
+        await GazerTelemetry.flush();
+        await sub.cancel();
+
+        final preparingEvent = stateChangeAttrs.firstWhere(
+          (a) => a['to'] == 'PreparingState',
+        );
+        expect(preparingEvent['videoSource'], 'uvcLibuvc');
+        expect(controller.currentNegotiatedFormat, isNull);
+      },
+    );
+
+    test(
+      'goLive with uvcLibuvc falls back to audio:mic when USB audio is absent',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.auto),
+          devices: [libuvcDevice],
+          videoDeviceId: 'usb:uvc:1002',
+          flags: flagsWith(),
+        );
+
+        expect(host.prepareCalls.single.audioDeviceId, 'audio:mic');
+      },
+    );
+  });
+
+  group('UVC + device camera PiP + mic composition', () {
+    final uvcCamera2Device = VideoDevice(
+      id: 'camera:uvc:2',
+      kind: VideoDeviceKind.uvcCamera2,
+      name: 'HDMI Capture Card',
+    );
+    final uvcLibuvcDevice = VideoDevice(
+      id: 'usb:uvc:1002',
+      kind: VideoDeviceKind.uvcLibuvc,
+      name: 'UGREEN HDMI Capture',
+      vendorId: 0x3188,
+      productId: 0x1000,
+    );
+    final usbAudio = AudioDevice(
+      id: 'audio:usb',
+      kind: AudioDeviceKind.usbAudio,
+      name: 'USB audio',
+    );
+
+    test(
+      'UVC + pipVideoDeviceId=camera:front + AudioSourceChoice.mic forwards PiP and device mic',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.mic),
+          devices: [backCamera, uvcCamera2Device],
+          videoDeviceId: 'camera:uvc:2',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+          pipVideoDeviceId: 'camera:front',
+        );
+
+        final cfg = host.prepareCalls.single;
+        expect(cfg.videoDeviceId, 'camera:uvc:2');
+        expect(cfg.pipVideoDeviceId, 'camera:front');
+        expect(cfg.audioDeviceId, 'audio:mic');
+      },
+    );
+
+    test(
+      'UVC (uvcLibuvc) + pipVideoDeviceId=camera:back forwards camera:back PiP',
+      () async {
+        await controller.goLive(
+          settingsWith().copyWith(audio: AudioSourceChoice.mic),
+          devices: [backCamera, uvcLibuvcDevice],
+          videoDeviceId: 'usb:uvc:1002',
+          flags: flagsWith(),
+          audioDevices: [usbAudio],
+          pipVideoDeviceId: 'camera:back',
+        );
+
+        final cfg = host.prepareCalls.single;
+        expect(cfg.videoDeviceId, 'usb:uvc:1002');
+        expect(cfg.pipVideoDeviceId, 'camera:back');
+        expect(cfg.audioDeviceId, 'audio:mic');
+      },
+    );
+
+    test(
+      'built-in phone camera strips pipVideoDeviceId to null so camera stays full screen',
+      () async {
+        await controller.goLive(
+          settingsWith(),
+          devices: [backCamera, uvcCamera2Device],
+          videoDeviceId: 'camera:back',
+          flags: flagsWith(),
+          pipVideoDeviceId: 'camera:front',
+        );
+
+        expect(host.prepareCalls.single.pipVideoDeviceId, isNull);
+      },
+    );
+
+    test(
+      'invalid pipVideoDeviceId is stripped to null even when UVC is selected',
+      () async {
+        for (final badPip in <String>[
+          'camera:uvc:2',
+          'camera:front,camera:back',
+          'unknown',
+          '',
+        ]) {
+          await controller.goLive(
+            settingsWith(),
+            devices: [uvcCamera2Device],
+            videoDeviceId: 'camera:uvc:2',
+            flags: flagsWith(),
+            pipVideoDeviceId: badPip,
+          );
+          expect(
+            host.prepareCalls.last.pipVideoDeviceId,
+            isNull,
+            reason: 'badPip=$badPip',
+          );
+          await controller.stop();
+        }
       },
     );
   });

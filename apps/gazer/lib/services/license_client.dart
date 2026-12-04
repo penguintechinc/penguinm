@@ -130,7 +130,10 @@ class LicenseClient {
       final rawFlags = Map<String, dynamic>.from(
         (_decodeBody(response.body) as Map<String, dynamic>)['features'] as Map,
       );
-      final flags = rawFlags.map((key, value) => MapEntry(key, value as bool));
+      final flags = <String, bool>{
+        for (final MapEntry<String, dynamic> entry in rawFlags.entries)
+          if (entry.value is bool) entry.key: entry.value as bool,
+      };
       final state = LicenseState(
         status: LicenseStatus.valid,
         flags: flags,

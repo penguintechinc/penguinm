@@ -31,18 +31,40 @@ kotlin {
     }
 }
 
-// Release signing. mobile/gazer/android/key.properties is never committed (see .gitignore) --
-// it is either written by a developer for a local signed build (Task 25 Step 8c) or by CI from
-// the ANDROID_UPLOAD_KEY_STORE_B64/ANDROID_UPLOAD_KEY_STORE_PASSWORD/ANDROID_UPLOAD_KEY_ALIAS/
-// ANDROID_UPLOAD_KEY_ALIAS_PASSWORD secrets (see .github/workflows/gazer-mobile.yml `build` job)
-// and deleted again in an `if: always()` step immediately after the build. storeFile is
-// resolved with rootProject.file(...) because key.properties lives at android/key.properties
-// (the Gradle root project for this module), not android/app/.
+// Release signing supports two credential sources (env vars take precedence over key.properties):
+// 1. PENGUIN_ANDROID_KEYSTORE_PATH / PENGUIN_ANDROID_KEYSTORE_PASSWORD /
+//    PENGUIN_ANDROID_KEY_ALIAS / PENGUIN_ANDROID_KEY_PASSWORD (set by .github/workflows/release-android.yml).
+// 2. apps/gazer/android/key.properties (local developer signed build; never committed, see .gitignore).
+// Fail closed whenever GAZER_REQUIRE_SIGNING=1 or any PENGUIN_ANDROID_* signing variable is
+// partially set or points to a missing keystore -- never silently fall back to debug signing.
+val releaseSigningEnvVars =
+    listOf(
+        "PENGUIN_ANDROID_KEYSTORE_PATH",
+        "PENGUIN_ANDROID_KEYSTORE_PASSWORD",
+        "PENGUIN_ANDROID_KEY_ALIAS",
+        "PENGUIN_ANDROID_KEY_PASSWORD",
+    )
+val anyEnvSigningSet = releaseSigningEnvVars.any { !System.getenv(it).isNullOrBlank() }
+val allEnvSigningSet = releaseSigningEnvVars.all { !System.getenv(it).isNullOrBlank() }
+if (anyEnvSigningSet && !allEnvSigningSet) {
+    val missing = releaseSigningEnvVars.filter { System.getenv(it).isNullOrBlank() }
+    throw GradleException("Incomplete PENGUIN_ANDROID_* signing env vars; missing: ${missing.joinToString(", ")}")
+}
+val envKeystoreFile =
+    System.getenv("PENGUIN_ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let { path ->
+        file(path).also { ks ->
+            if (!ks.exists()) {
+                throw GradleException("PENGUIN_ANDROID_KEYSTORE_PATH does not exist: $path")
+            }
+        }
+    }
+
 val keyPropsFile = rootProject.file("key.properties")
 val keyProps = Properties()
 if (keyPropsFile.exists()) {
     keyPropsFile.inputStream().use { keyProps.load(it) }
 }
+val hasReleaseSigning = allEnvSigningSet || keyPropsFile.exists()
 
 android {
     namespace = "io.waddlebot.gazer"
@@ -61,6 +83,27 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Flutter's `--split-per-abi` sets `-Psplit-per-abi=true` and configures `splits.abi` for
+        // the exact same three ABIs (armeabi-v7a, arm64-v8a, x86_64); AGP forbids setting both
+        // `ndk.abiFilters` and `splits.abi` at once.
+        if (project.findProperty("split-per-abi")?.toString()?.toBoolean() != true) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+                targets += listOf("gazer_uvc")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {
@@ -68,7 +111,14 @@ android {
         // holds the real app signing key and re-signs the app for distribution; this key only
         // proves uploads to Play's ingestion come from PenguinTech. It is recoverable if lost
         // (Play Console upload-key-reset flow), unlike the app signing key.
-        if (keyPropsFile.exists()) {
+        if (allEnvSigningSet) {
+            create("upload") {
+                storeFile = envKeystoreFile
+                storePassword = System.getenv("PENGUIN_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PENGUIN_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("PENGUIN_ANDROID_KEY_PASSWORD")
+            }
+        } else if (keyPropsFile.exists()) {
             create("upload") {
                 storeFile = rootProject.file(keyProps.getProperty("storeFile"))
                 storePassword = keyProps.getProperty("storePassword")
@@ -80,20 +130,27 @@ android {
 
     buildTypes {
         release {
-            // Tag builds (gazer-v*) must never ship debug-signed -- fail closed before any
-            // signingConfig decision below. See .github/workflows/gazer-mobile.yml `build` job,
-            // which sets GAZER_REQUIRE_SIGNING=1 only when github.ref starts with refs/tags/gazer-v.
-            if (System.getenv("GAZER_REQUIRE_SIGNING") == "1" && !keyPropsFile.exists()) {
-                throw GradleException("GAZER_REQUIRE_SIGNING=1 but key.properties is missing")
+            // Tag builds (gazer/v*) must never ship debug-signed -- fail closed before any
+            // signingConfig decision below.
+            if (System.getenv("GAZER_REQUIRE_SIGNING") == "1" && !hasReleaseSigning) {
+                throw GradleException(
+                    "GAZER_REQUIRE_SIGNING=1 but neither PENGUIN_ANDROID_* signing env vars nor key.properties is configured",
+                )
             }
-            if (keyPropsFile.exists()) {
+            if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("upload")
             } else {
                 signingConfig = signingConfigs.getByName("debug")
-                // Single, unmistakable line -- asserted by Task 25 Step 8a to appear exactly
-                // once per `flutter build`/Gradle invocation of this buildType.
+                // Single, unmistakable line -- asserted to appear when an unsigned local release
+                // configuration is evaluated without credentials.
                 println("WARNING: release build is debug-signed (no key.properties)")
             }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
         debug {
             enableUnitTestCoverage = true
@@ -246,6 +303,24 @@ tasks.register<JacocoReport>("jacocoTestReport") {
             // classDirectories.files.map{fileTree(it){...}} would re-wrap already-resolved leaf
             // .class files instead of directories and silently produce an empty report.)
             "**/pipeline/RootEncoderEngine.class",
+            // Why (Task 7, ruling R29): UsbAudioSource.create()/start() call real
+            // AudioRecord.Builder().build() and AudioRecord.startRecording(), which need a real
+            // audio HAL and NPE/fail on the JVM unit-test target the same way RootEncoderEngine's
+            // Camera2/MediaCodec calls do (see that entry above). Its buffer-size arithmetic is
+            // extracted into UsbAudioFraming (fully unit-tested, UsbAudioFramingTest) precisely so
+            // this exclusion covers only the genuinely Android-bound I/O, not the whole class's
+            // logic. Real capture behaviour is manual-only (README device checklist) -- no CI
+            // emulator can attach a USB audio device.
+            "**/pipeline/sources/UsbAudioSource.class",
+            "**/pipeline/sources/UsbAudioSource\$*.class",
+            // Why (M3, ruling R29): JniUvcNativeBridge calls System.loadLibrary("gazer_uvc") and
+            // four JNI `external` methods in libgazer_uvc.so, which is an Android NDK ELF binary
+            // that cannot load on the host JVM unit-test target. All non-JNI logic (UvcOpenResult
+            // parsing, UvcPixelFormat, UsbDeviceOpener, LibuvcVideoSource) lives in separate
+            // JVM-tested classes; JniUvcNativeBridge's real native loading and error paths are
+            // covered by LibuvcInstrumentedTest on the Android emulator.
+            "**/pipeline/sources/JniUvcNativeBridge.class",
+            "**/pipeline/sources/JniUvcNativeBridge\$*.class",
             // Why (controller ruling R29, Task 20): StreamService's Service lifecycle callbacks
             // (onCreate/onStartCommand/onDestroy/onBind) call real Context methods
             // (getSystemService, registerReceiver, startForeground, NotificationCompat.Builder.
@@ -272,8 +347,11 @@ tasks.register<JacocoReport>("jacocoTestReport") {
     val mainSrc = "${project.projectDir}/src/main/kotlin"
     sourceDirectories.setFrom(files(mainSrc))
     classDirectories.setFrom(files(debugTree))
+    // Narrow executionData to unit_test_code_coverage rather than the whole build/app directory so
+    // Gradle 9's implicit-dependency validation does not flag unrelated tasks writing elsewhere
+    // under build/app (e.g. ktlintCheck, lint, compileDebugAndroidTestKotlin) in the same invocation.
     executionData.setFrom(
-        fileTree(layout.buildDirectory.get()) {
+        fileTree(layout.buildDirectory.dir("outputs/unit_test_code_coverage")) {
             include("**/*.exec", "**/*.ec")
         },
     )

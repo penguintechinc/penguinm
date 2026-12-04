@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../l10n/error_text.dart';
 import '../models/gazer_settings.dart';
 import '../models/pipeline_state.dart';
+import '../models/streaming_destination.dart';
 import '../models/validation_issue.dart';
 import '../pigeon/pipeline.g.dart';
 import '../providers/devices_provider.dart';
@@ -19,8 +20,11 @@ import '../services/feature_flags.dart';
 import '../services/permission_gate.dart';
 import '../services/pipeline_controller.dart';
 import '../services/settings_validation.dart';
+import '../services/source_selector.dart';
+import '../widgets/output_preview_card.dart';
 import '../widgets/source_picker.dart';
 import '../widgets/status_chip.dart';
+import '../widgets/waddles_destinations_section.dart';
 import 'status_panel.dart';
 
 /// Landing screen: source picker, Go Live / Stop controls, and the status
@@ -52,9 +56,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required PipelineController controller,
     required GazerSettings settings,
     required List<VideoDevice> devices,
+    required List<AudioDevice> audioDevices,
     required FeatureFlags flags,
     required OutputOrientation orientation,
     required String videoDeviceId,
+    String? pipVideoDeviceId,
   }) async {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -63,8 +69,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         settings,
         devices: devices,
         videoDeviceId: videoDeviceId,
+        pipVideoDeviceId: pipVideoDeviceId,
         flags: flags,
         orientation: orientation,
+        audioDevices: audioDevices,
       );
     } on StateError catch (_) {
       if (!mounted) return;
@@ -80,13 +88,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ///
   /// Denied shows a retryable [SnackBar]; permanently denied opens a
   /// dialog linking to the system app settings page; granted proceeds
-  /// exactly as the pre-permission-gate Go Live handler did.
+  /// through [_requestUsbPermissionIfNeeded] to Go Live.
   Future<void> _requestGoLivePermissions({
     required PipelineController controller,
     required GazerSettings settings,
     required List<VideoDevice> devices,
+    required List<AudioDevice> audioDevices,
     required FeatureFlags flags,
     required String videoDeviceId,
+    String? pipVideoDeviceId,
   }) async {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final PermissionGate gate = ref.read(permissionGateProvider);
@@ -95,15 +105,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     switch (outcome) {
       case PermissionOutcome.granted:
-        await _handleGoLive(
+        await _requestUsbPermissionIfNeeded(
           controller: controller,
           settings: settings,
           devices: devices,
+          audioDevices: audioDevices,
           flags: flags,
           videoDeviceId: videoDeviceId,
-          orientation: MediaQuery.orientationOf(context) == Orientation.portrait
-              ? OutputOrientation.portrait
-              : OutputOrientation.landscape,
+          pipVideoDeviceId: pipVideoDeviceId,
         );
       case PermissionOutcome.denied:
         ScaffoldMessenger.of(context).showSnackBar(
@@ -115,8 +124,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 controller: controller,
                 settings: settings,
                 devices: devices,
+                audioDevices: audioDevices,
                 flags: flags,
                 videoDeviceId: videoDeviceId,
+                pipVideoDeviceId: pipVideoDeviceId,
               ),
             ),
           ),
@@ -148,24 +159,171 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// Requests USB device permission via [GazerHostApi.requestUsbPermission]
+  /// before Go Live when [videoDeviceId] resolves to a UVC device (spec: the
+  /// USB permission flow gates Go Live for a capture-card source); a plain
+  /// passthrough to [_handleGoLive] for every other device kind.
+  ///
+  /// UVC sources are always landscape (spec: "UVC always landscape 16:9")
+  /// regardless of the phone/tablet's current physical orientation — computed
+  /// here rather than left to Kotlin's own defensive rotation-forcing because
+  /// Dart owns this decision per the boundary rule; the Kotlin-side force is
+  /// a backstop, not the source of truth.
+  ///
+  /// Denial shows the same retryable [SnackBar] shape as
+  /// [_requestGoLivePermissions]'s `denied` case, reusing its l10n strings —
+  /// `UsbManager`'s permission dialog has no "don't ask again" / permanently
+  /// denied state.
+  Future<void> _requestUsbPermissionIfNeeded({
+    required PipelineController controller,
+    required GazerSettings settings,
+    required List<VideoDevice> devices,
+    required List<AudioDevice> audioDevices,
+    required FeatureFlags flags,
+    required String videoDeviceId,
+    String? pipVideoDeviceId,
+  }) async {
+    final bool isUvc = devices
+        .where((VideoDevice d) => d.id == videoDeviceId)
+        .any((VideoDevice d) => SourceSelector.isUvcKind(d.kind));
+    final OutputOrientation orientation = isUvc
+        ? OutputOrientation.landscape
+        : (MediaQuery.orientationOf(context) == Orientation.portrait
+              ? OutputOrientation.portrait
+              : OutputOrientation.landscape);
+
+    if (!isUvc) {
+      await _handleGoLive(
+        controller: controller,
+        settings: settings,
+        devices: devices,
+        audioDevices: audioDevices,
+        flags: flags,
+        videoDeviceId: videoDeviceId,
+        pipVideoDeviceId: null,
+        orientation: orientation,
+      );
+      return;
+    }
+
+    final GazerHostApi host = ref.read(gazerHostApiProvider);
+    final bool granted = await host.requestUsbPermission(videoDeviceId);
+    if (!mounted) return;
+    if (!granted) {
+      final AppLocalizations l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.errorUsbPermissionDeniedMessage),
+          action: SnackBarAction(
+            label: l10n.permissionDeniedRetryLabel,
+            onPressed: () => _requestUsbPermissionIfNeeded(
+              controller: controller,
+              settings: settings,
+              devices: devices,
+              audioDevices: audioDevices,
+              flags: flags,
+              videoDeviceId: videoDeviceId,
+              pipVideoDeviceId: pipVideoDeviceId,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    await _handleGoLive(
+      controller: controller,
+      settings: settings,
+      devices: devices,
+      audioDevices: audioDevices,
+      flags: flags,
+      videoDeviceId: videoDeviceId,
+      pipVideoDeviceId: pipVideoDeviceId,
+      orientation: orientation,
+    );
+  }
+
+  /// Applies a chosen [WaddlesDestination] (plus optional [mintedStreamKey])
+  /// to the persisted settings via [settingsProvider] and surfaces a localized
+  /// confirmation or key reminder [SnackBar].
+  Future<void> _applyWaddlesDestination(
+    GazerSettings currentSettings,
+    WaddlesDestination destination, {
+    String? mintedStreamKey,
+  }) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final String? effectiveKey =
+        mintedStreamKey ?? currentSettings.target.streamKey;
+    final GazerSettings updated = currentSettings.copyWith(
+      target: currentSettings.target.copyWith(
+        url: destination.url,
+        streamKey: effectiveKey,
+      ),
+    );
+    try {
+      await ref.read(settingsProvider.notifier).save(updated);
+    } catch (_) {
+      if (!mounted) return;
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(content: Text(l10n.waddlesDestinationSaveFailedMessage)),
+        );
+      return;
+    }
+    if (!mounted || mintedStreamKey != null) return;
+    final bool hasKey = effectiveKey?.trim().isNotEmpty ?? false;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            hasKey
+                ? l10n.waddlesDestinationAppliedMessage(destination.label)
+                : l10n.waddlesDestinationAppliedNeedsKeyMessage(
+                    destination.label,
+                  ),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final List<VideoDevice> devices =
-        ref.watch(videoDevicesProvider).value ?? const <VideoDevice>[];
+        ref.watch(visibleVideoDevicesProvider).value ?? const <VideoDevice>[];
+    final List<AudioDevice> audioDevices =
+        ref.watch(audioDevicesProvider).value ?? const <AudioDevice>[];
     final GazerSettings? settings = ref.watch(settingsProvider).value;
     final FeatureFlags flags = ref.watch(featureFlagsProvider);
     final PipelineController controller = ref.watch(pipelineControllerProvider);
     final PipelineState state =
         ref.watch(pipelineStateProvider).value ?? controller.current;
     final String? selectedDeviceId = ref.watch(selectedDeviceProvider);
+    final String? rawPipCameraId = ref.watch(selectedPipCameraProvider);
+    final bool uvcSelected = devices
+        .where((VideoDevice d) => d.id == selectedDeviceId)
+        .any((VideoDevice d) => SourceSelector.isUvcKind(d.kind));
+    final bool hasFrontCamera = devices.any(
+      (VideoDevice d) => d.id == 'camera:front',
+    );
+    final bool hasBackCamera = devices.any(
+      (VideoDevice d) => d.id == 'camera:back',
+    );
+    final String? effectivePipCameraId =
+        (uvcSelected &&
+            rawPipCameraId != null &&
+            devices.any((VideoDevice d) => d.id == rawPipCameraId))
+        ? rawPipCameraId
+        : null;
 
     // `ref.listen`, not an assignment in `build()`: latching the default
     // selection is a state mutation, and doing it inline made `build()`
     // side-effecting. The device list always arrives asynchronously (a
     // Pigeon round trip), so the loading -> data transition this listener
     // fires on is the real first-enumeration event.
-    ref.listen<AsyncValue<List<VideoDevice>>>(videoDevicesProvider, (
+    ref.listen<AsyncValue<List<VideoDevice>>>(visibleVideoDevicesProvider, (
       AsyncValue<List<VideoDevice>>? previous,
       AsyncValue<List<VideoDevice>> next,
     ) {
@@ -198,56 +356,109 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final bool chipOpensPanel =
         MediaQuery.of(context).size.width < kTabletBreakpointWidth;
 
-    final Widget controls = Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: <Widget>[
-          StatusChip(
-            state: state,
-            onTap: chipOpensPanel ? () => showStatusPanel(context) : null,
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: SourcePicker(
-              devices: devices,
-              selectedId: selectedDeviceId,
-              onSelected: (String id) =>
-                  ref.read(selectedDeviceProvider.notifier).select(id),
+    // On phones (<600dp), add +16dp extra bottom buffer inside SafeArea so
+    // the Go Live/Stop CTA clears tall rounded display corners; on tablets
+    // the centered CTA is far from display corners and SafeArea clears the
+    // system bar while keeping the tablet golden layout unchanged.
+    final Widget controls = SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, chipOpensPanel ? 32 : 16),
+        child: Column(
+          children: <Widget>[
+            StatusChip(
+              state: state,
+              onTap: chipOpensPanel ? () => showStatusPanel(context) : null,
             ),
-          ),
-          if (state is ErrorState) _ErrorBanner(error: state.error),
-          const SizedBox(height: 16),
-          if (showStop)
-            Semantics(
-              label: l10n.stopButtonSemanticsLabel,
-              button: true,
-              child: FilledButton(
-                key: const Key('stopButton'),
-                onPressed: () => controller.stop(),
-                child: Text(l10n.stopButtonLabel),
-              ),
-            )
-          else
-            Semantics(
-              label: l10n.goLiveButtonSemanticsLabel,
-              button: true,
-              child: FilledButton(
-                key: const Key('goLiveButton'),
-                onPressed: canGoLive
-                    ? () => _requestGoLivePermissions(
-                        controller: controller,
-                        settings: settings,
-                        devices: devices,
-                        flags: flags,
-                        // Promoted non-null by `canGoLive`'s own
-                        // `selectedDeviceId != null` conjunct.
-                        videoDeviceId: selectedDeviceId,
-                      )
-                    : null,
-                child: Text(l10n.goLiveButtonLabel),
+            const SizedBox(height: 16),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (flags.isEnabled(FlagKeys.preview))
+                      const OutputPreviewCard(),
+                    SourcePicker(
+                      devices: devices,
+                      selectedId: selectedDeviceId,
+                      onSelected: (String id) =>
+                          ref.read(selectedDeviceProvider.notifier).select(id),
+                    ),
+                    if (uvcSelected && (hasFrontCamera || hasBackCamera))
+                      _PipCameraSelector(
+                        selectedId: effectivePipCameraId,
+                        hasFrontCamera: hasFrontCamera,
+                        hasBackCamera: hasBackCamera,
+                        onSelected: (String? id) => ref
+                            .read(selectedPipCameraProvider.notifier)
+                            .select(id),
+                      ),
+                    if (flags.isEnabled(FlagKeys.waddlesLogin)) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const Key('waddlesDestinationsButton'),
+                          icon: const Icon(Icons.cloud_outlined),
+                          label: Text(l10n.waddlesHomeDestinationsButtonLabel),
+                          onPressed: settings == null
+                              ? null
+                              : () => showWaddlesDestinationsSheet(
+                                  context,
+                                  currentTargetUrl: settings.target.url,
+                                  onDestinationSelected:
+                                      (
+                                        WaddlesDestination destination, {
+                                        String? mintedStreamKey,
+                                      }) => _applyWaddlesDestination(
+                                        settings,
+                                        destination,
+                                        mintedStreamKey: mintedStreamKey,
+                                      ),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
-        ],
+            if (state is ErrorState) _ErrorBanner(error: state.error),
+            const SizedBox(height: 16),
+            if (showStop)
+              Semantics(
+                label: l10n.stopButtonSemanticsLabel,
+                button: true,
+                child: FilledButton(
+                  key: const Key('stopButton'),
+                  onPressed: () => controller.stop(),
+                  child: Text(l10n.stopButtonLabel),
+                ),
+              )
+            else
+              Semantics(
+                label: l10n.goLiveButtonSemanticsLabel,
+                button: true,
+                child: FilledButton(
+                  key: const Key('goLiveButton'),
+                  onPressed: canGoLive
+                      ? () => _requestGoLivePermissions(
+                          controller: controller,
+                          settings: settings,
+                          devices: devices,
+                          audioDevices: audioDevices,
+                          flags: flags,
+                          // Promoted non-null by `canGoLive`'s own
+                          // `selectedDeviceId != null` conjunct.
+                          videoDeviceId: selectedDeviceId,
+                          pipVideoDeviceId: effectivePipCameraId,
+                        )
+                      : null,
+                  child: Text(l10n.goLiveButtonLabel),
+                ),
+              ),
+          ],
+        ),
       ),
     );
 
@@ -279,6 +490,78 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             )
           : controls,
+    );
+  }
+}
+
+/// Optional bottom-left device camera PiP overlay selector shown only when a
+/// UVC capture card is selected.
+///
+/// Mutually exclusive (`Off`, `Front camera`, or `Back camera`) so front and
+/// back device cameras can never both be active simultaneously.
+class _PipCameraSelector extends StatelessWidget {
+  const _PipCameraSelector({
+    required this.selectedId,
+    required this.hasFrontCamera,
+    required this.hasBackCamera,
+    required this.onSelected,
+  });
+
+  final String? selectedId;
+  final bool hasFrontCamera;
+  final bool hasBackCamera;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ThemeData theme = Theme.of(context);
+    return Card(
+      key: const Key('pipCameraSelector'),
+      margin: const EdgeInsets.only(top: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(l10n.pipCameraTitle, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 2),
+            Text(
+              l10n.pipCameraSubtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: <Widget>[
+                ChoiceChip(
+                  key: const Key('pipCameraOff'),
+                  label: Text(l10n.pipCameraOffLabel),
+                  selected: selectedId == null,
+                  onSelected: (_) => onSelected(null),
+                ),
+                if (hasFrontCamera)
+                  ChoiceChip(
+                    key: const Key('pipCameraFront'),
+                    label: Text(l10n.sourceFrontCameraLabel),
+                    selected: selectedId == 'camera:front',
+                    onSelected: (_) => onSelected('camera:front'),
+                  ),
+                if (hasBackCamera)
+                  ChoiceChip(
+                    key: const Key('pipCameraBack'),
+                    label: Text(l10n.sourceBackCameraLabel),
+                    selected: selectedId == 'camera:back',
+                    onSelected: (_) => onSelected('camera:back'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

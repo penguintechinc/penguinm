@@ -217,6 +217,27 @@ channel.setMethodCallHandler { call, result ->
 }
 ```
 
+### Gazer Native Modules & Approved Exceptions
+
+`apps/gazer` is a standalone live-streaming client (phone camera and USB UVC capture card to RTMP) with justified native Kotlin and C++ modules plus documented exceptions to workspace defaults:
+
+**Native Module Justification (`apps/gazer`):**
+- **Kotlin (`apps/gazer/android/app/src/main/kotlin/io/waddlebot/gazer/`)**:
+  - Hardware H.264/AAC encoding and RTMP publishing via RootEncoder (`com.github.pedroSG94.RootEncoder:library:2.8.1` — `:extra-sources` is permanently forbidden due to PRC-origin `UVCAndroid`).
+  - Camera2 enumeration and external UVC capture (`LENS_FACING_EXTERNAL` via `CameraManager` and `Camera2Source.openCameraId`).
+  - Android foreground service (`StreamService`, `camera|microphone` types, persistent Stop notification, partial wake lock) so live streams survive screen-off.
+  - USB Audio Class capture (`AudioRecord.setPreferredDevice` for `TYPE_USB_DEVICE`/`TYPE_USB_HEADSET`) and `UsbManager` runtime permission + hot-plug broadcast wiring.
+- **C++ / JNI (`apps/gazer/android/app/src/main/cpp/`, `libgazer_uvc.so`)**:
+  - Unrooted Android `libuvc` fallback for hardware without an external-camera HAL (e.g., Galaxy S24 / Galaxy Tab S9): wraps `UsbDeviceConnection.getFileDescriptor()` through `libusb` (`1.0.30`, `LIBUSB_OPTION_NO_DEVICE_DISCOVERY`) + `libuvc` (commit `d2b41e451b13206c108a38c5966b78fb718528f9`, `DISABLE_JPEG=ON`), decodes MJPEG via `libjpeg-turbo` (`3.2.1`) and YUY2 via `libyuv` (Chromium commit `a149f27525784c9f820a2ff0a536a72cec24e73c`), and renders RGBA frames onto `ANativeWindow` / `SurfaceTexture`.
+  - **Supply chain**: zero PRC-origin libraries (`UVCAndroid` and `AndroidUSBCamera` are forbidden); all four native dependencies are pinned by immutable release tag/commit SHA with verified SHA256 hashes.
+  - **16KB page alignment**: compiled for `arm64-v8a`, `armeabi-v7a`, and `x86_64` with `-Wl,-z,max-page-size=16384` (`Align 0x4000` verified via `llvm-readelf -l`).
+  - **Boundary & test discipline**: Dart owns all business logic (`SourceSelector`, `AudioSourceSelector`, `ReconnectPolicy`, validation, flag gating, stats aggregation); Kotlin/C++ is bridge-only. Pure C++ helpers (`uvc_format_negotiator.cpp`, `uvc_frame_decoder.cpp`) are unit-tested on host via `googletest` (`apps/gazer/scripts/test_cpp_native.sh`, ≥90% line coverage); Kotlin bridge classes maintain ≥90% JaCoCo line coverage (narrow R29 exclusions for hardware/JNI glue only) plus Android instrumented tests.
+
+**Approved Exceptions (`apps/gazer`):**
+- **Android-first / iOS-deferred** (exception to rule 4 above and `client-flutter.md`): Gazer v1 ships Android-only; iOS/iPadOS Swift native modules (AVFoundation + iPadOS external UVC) are sequenced as a separate phase on the same Dart codebase.
+- **Android `minSdk 29` (Android 10+)** (vs. workspace default API 24): required for Camera2 external HAL, USB Audio Class device routing, and modern foreground-service constraints.
+- **Standalone architecture (`GazerLog`, `GazerTelemetry`, app-local `LicenseClient`, `applicationId = io.waddlebot.gazer`)**: Gazer has no WaddleBot login, preserves its Gazer 1.0 Play Store package ID, uses sanitized structured `GazerLog` + `OtlpHttpExporter` (zero `print`/`debugPrint`, verified by local OTLP sink test), and uses an app-local `LicenseClient` pending promotion into `flutter_libs`.
+
 ## Testing
 
 ### Required Test Coverage
