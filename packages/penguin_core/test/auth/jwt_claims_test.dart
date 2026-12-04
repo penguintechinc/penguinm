@@ -140,6 +140,44 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('parses numeric (double) exp and iat timestamps via toInt()', () {
+      final header = base64Url.encode(utf8.encode('{"alg":"HS256"}'));
+      final payload = base64Url.encode(
+        utf8.encode(
+          jsonEncode({
+            'sub': 'user-num',
+            'exp': 1705190400.75,
+            'iat': 1000000000.9,
+          }),
+        ),
+      );
+      final jwt = '$header.$payload.sig';
+
+      final claims = JwtClaims.decode(jwt);
+      expect(
+        claims.exp,
+        DateTime.fromMillisecondsSinceEpoch(1705190400 * 1000, isUtc: true),
+      );
+      expect(
+        claims.iat,
+        DateTime.fromMillisecondsSinceEpoch(1000000000 * 1000, isUtc: true),
+      );
+    });
+
+    test('ignores non-finite or non-numeric timestamps', () {
+      final claims = JwtClaims.fromJson(<String, dynamic>{
+        'exp': double.nan,
+        'iat': double.infinity,
+      });
+      expect(claims.exp, isNull);
+      expect(claims.iat, isNull);
+
+      final stringClaims = JwtClaims.fromJson(<String, dynamic>{
+        'exp': '1705190400',
+      });
+      expect(stringClaims.exp, isNull);
+    });
   });
 
   group('JwtClaims.isExpired', () {

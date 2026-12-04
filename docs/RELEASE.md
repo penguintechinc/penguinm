@@ -63,7 +63,7 @@ If any are missing, the build fails (safe).
 
 ## CI/CD Workflows
 
-### ci.yml (Every PR, commit to release/** and main)
+### ci.yml (Every PR, commit to */release/**, release/**, and main)
 
 1. **Dart jobs**: `flutter analyze`, `dart format`, every package `flutter test --coverage`, `coverage-gate.sh`
 2. **Android jobs**: matrix over apps, `flutter build apk --debug --flavor dev`, upload artifact
@@ -73,17 +73,20 @@ If any are missing, the build fails (safe).
 
 `ci.yml` still runs a debug-build matrix over every app on every PR/push — that's unrelated to release versioning and continues unchanged. Only the **release** path (`release-android.yml`, below) is per-app.
 
-### release-android.yml (On GitHub release: types: [prereleased, released], tag `<app>/vX.Y.Z`)
+### release-android.yml (On GitHub release: types: [prereleased, released], tag `<app_or_core>/vX.Y.Z`)
 
-1. **Tag parsing (fail-closed)**: the release's tag (`github.event.release.tag_name`) is parsed as `<app>/vX.Y.Z`. The app slug — everything before the first `/` — is validated against the known-app allowlist in the workflow (`penguin_reference`, `penguincloud`; grows as apps are scaffolded — `apps/gazer` is excluded until its integration lands). A tag that doesn't match the `<app>/vX.Y.Z` pattern, or names an app not on the allowlist, fails the job before any build step runs — no matrix, no fallback build.
-2. **Build**: signed AAB (`prod` flavor) for **only** the tagged app, inside the toolchain image
-3. **Signing secrets**: env vars from GitHub Actions secrets (never CLI args)
-4. **Upload artifact**: AAB attached to the release
-5. **Play Store upload**:
+1. **Tag parsing (fail-closed)**: the release's tag (`github.event.release.tag_name`) is parsed as `<app_or_core>/vX.Y.Z` (regex `^([^/]+)/v[0-9]+\.[0-9]+\.[0-9]+$`).
+   - **`core/vX.Y.Z`** (shared-library release for `packages/`, `shells/`, `platform/`, `tooling/`, root `VERSION`): accepted (`is_app=false`) and skips Android AAB build, release attachment, and Play Store upload.
+   - **`<app>/vX.Y.Z`** (per-app release): `<app>` is validated against the `known_apps` allowlist in `release-android.yml` (`is_app=true`).
+   - Any tag that doesn't match `<app_or_core>/vX.Y.Z`, or names an app not on the allowlist, fails the job before any build step runs — no matrix, no fallback build.
+2. **Build** (`is_app == 'true'` only): signed AAB (`prod` flavor) for **only** the tagged app, inside the toolchain image
+3. **Signing secrets** (`is_app == 'true'` only): env vars from GitHub Actions secrets (never CLI args)
+4. **Upload artifact** (`is_app == 'true'` only): AAB attached to the release
+5. **Play Store upload** (`is_app == 'true'` only):
    - **Prerelease**: upload to `internal` track (testers only)
    - **Released**: upload to `production` track (public)
 
-Each app's release is fully independent — tagging `penguincloud/v1.2.0` builds and ships only PenguinCloud; `penguin_reference` (or any other app) is untouched by that release.
+Each app's release is fully independent — tagging `penguincloud/v1.2.0` builds and ships only PenguinCloud (`penguin_reference`, `elder`, `waddles`, and every other app are untouched), while tagging `core/v0.1.0` records a shared-library release without building or uploading an Android AAB.
 
 ### toolchain-image.yml (On changes to tooling/docker/**, workflow_dispatch)
 
@@ -120,7 +123,7 @@ Edit that same app's `CHANGELOG.md`:
 - Updated UI for tablet landscape
 ```
 
-Commit to that app's release branch, `release/<app>/vX.Y.X` (e.g. `release/penguincloud/v0.1.X`).
+Commit to that app's release branch, `<app>/release/vX.Y.X` (e.g., `penguincloud/release/v0.1.X`, `elder/release/v0.1.X`). Shared framework/library changes (`packages/`, `shells/`, `platform/`, `tooling/`, root `VERSION`) use `core/release/vX.Y.X` and release via `core/vX.Y.Z` tags (which `release-android.yml` accepts while skipping Android AAB build/upload).
 
 ### 2. Run Pre-Release Tests
 
@@ -163,7 +166,7 @@ gh release create penguincloud/v0.1.1                # prod (GitHub release)
 - **Production track**: monitor crash rates, ANRs, ratings
 
 If a critical bug is found for that app:
-- Hotfix on its `release/<app>/v0.1.X` branch
+- Hotfix on its `<app>/release/v0.1.X` branch
 - Tag `<app>/v0.1.2`
 - Create new release
 - CI uploads to prod track (that app only)
@@ -210,10 +213,10 @@ Each app queries its own `app=<app>` version state — `latestVersion`/`minimumV
 
 If a critical bug is discovered in prod for app `<app>`:
 
-1. **Checkout that app's release branch**: `git checkout release/<app>/v0.1.X`
+1. **Checkout that app's release branch**: `git checkout <app>/release/v0.1.X`
 2. **Create hotfix branch**: `git checkout -b fix/critical-bug`
 3. **Fix the bug**, test locally and in CI
-4. **Create PR** into `release/<app>/v0.1.X`, get review
+4. **Create PR** into `<app>/release/v0.1.X`, get review
 5. **Merge** when green
 6. **Update** `apps/<app>/VERSION` to `0.1.2`
 7. **Tag** `<app>/v0.1.2` and create a GitHub release
@@ -225,7 +228,7 @@ If a critical bug is discovered in prod for app `<app>`:
 |---|---|---|
 | Play Store upload fails | Signing env vars missing | Check GitHub Actions secrets are set |
 | Version not applied to app | `make version APP=<app>` not run, or wrong `APP=` | Run `make version APP=<app>` before tagging; `make version` with no `APP=` fails with a usage message |
-| `release-android.yml` fails at tag parsing | Tag isn't `<app>/vX.Y.Z`, or `<app>` isn't in the workflow's known-app allowlist | Re-tag as `<app>/vX.Y.Z` where `<app>` matches an `apps/` directory name exactly; add new apps to the allowlist in `release-android.yml` as they're scaffolded |
+| `release-android.yml` fails at tag parsing | Tag isn't `<app_or_core>/vX.Y.Z`, or `<app>` isn't `core` or in the workflow's known-app allowlist | Re-tag as `<app>/vX.Y.Z` (matching an `apps/` directory name) or `core/vX.Y.Z`; add new apps to `known_apps` in `release-android.yml` as they're scaffolded |
 | Tests pass locally but fail in CI | Env file not found | Ensure `env/*.json` are committed (they're config, not secrets) |
 | Old version still on Play Store | Upload to wrong track | Check `release-android.yml` upload track (internal vs production) |
 

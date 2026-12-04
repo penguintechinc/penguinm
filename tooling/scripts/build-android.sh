@@ -29,10 +29,11 @@ usage() {
   cat <<'EOF'
 Usage: build-android.sh [--dry-run] <app> <flavor> [apk|aab]
 
-Runs `flutter build <apk|aab> --release --flavor <flavor>
+Runs `flutter build <apk|appbundle> --release --flavor <flavor>
 --dart-define-from-file=env/<flavor>.json` for apps/<app> inside the
-penguinm/flutter-android:local toolchain image (docker run --rm -u 1000 -v
-"$PWD":/work -w /work), then copies the resulting artifact to
+penguinm/flutter-android:local toolchain image (docker run --rm
+-u "$(id -u):$(id -g)" -e HOME=/tmp -e JAVA_TOOL_OPTIONS="-Duser.home=/tmp"
+-v "$PWD":/work -w /work/apps/<app>), then copies the resulting artifact to
 build/artifacts/<app>/.
 
 Release builds are obfuscated (--obfuscate
@@ -85,7 +86,12 @@ case "$FLAVOR" in
 esac
 
 case "$FORMAT" in
-  apk|aab) ;;
+  apk)
+    FLUTTER_TARGET="apk"
+    ;;
+  aab)
+    FLUTTER_TARGET="appbundle"
+    ;;
   *)
     echo "build-android.sh: FAIL - format must be apk or aab (got '$FORMAT')" >&2
     exit 1
@@ -116,7 +122,7 @@ if [ "$FORMAT" = "aab" ] || { [ "$FORMAT" = "apk" ] && [ "$FLAVOR" = "prod" ]; }
   OBFUSCATE_FLAGS="--obfuscate --split-debug-info=/work/$DEBUG_INFO_DIR"
 fi
 
-BUILD_CMD="flutter build $FORMAT --release --flavor $FLAVOR --dart-define-from-file=env/${FLAVOR}.json"
+BUILD_CMD="flutter build $FLUTTER_TARGET --release --flavor $FLAVOR --dart-define-from-file=env/${FLAVOR}.json"
 if [ -n "$OBFUSCATE_FLAGS" ]; then
   BUILD_CMD="$BUILD_CMD $OBFUSCATE_FLAGS"
 fi
@@ -141,7 +147,14 @@ ENV_ARGS=()
 for v in PENGUIN_ANDROID_KEYSTORE_PATH PENGUIN_ANDROID_KEYSTORE_PASSWORD PENGUIN_ANDROID_KEY_ALIAS PENGUIN_ANDROID_KEY_PASSWORD; do
   if [ -n "${!v:-}" ]; then ENV_ARGS+=(-e "$v"); fi
 done
-docker run --rm -u 1000 ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} -v "$PWD":/work -w "/work/apps/$APP" "$IMAGE" bash -c "$BUILD_CMD"
+docker run --rm \
+  -u "$(id -u):$(id -g)" \
+  -e HOME=/tmp \
+  -e JAVA_TOOL_OPTIONS="-Duser.home=/tmp" \
+  ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
+  -v "$PWD":/work \
+  -w "/work/apps/$APP" \
+  "$IMAGE" bash -c "$BUILD_CMD"
 
 if [ "$FORMAT" = "apk" ]; then
   SRC_DIR="apps/$APP/build/app/outputs/flutter-apk"

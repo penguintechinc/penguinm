@@ -20,6 +20,9 @@ import 'package:penguin_core/src/flags/license_tier.dart';
 class FakeFlagSource implements FlagSource {
   final Map<String, Object?> _flags = {};
 
+  /// Number of times [fetch] has been called.
+  int fetchCount = 0;
+
   /// When set, `fetch()` awaits this before returning — lets a test
   /// observe state while a refresh is still in flight.
   Future<void>? fetchGate;
@@ -44,6 +47,7 @@ class FakeFlagSource implements FlagSource {
     required String distinctId,
     Map<String, String> properties = const {},
   }) async {
+    fetchCount++;
     if (fetchGate != null) await fetchGate;
     if (throwOnFetch) {
       throw Exception('Simulated flag source failure');
@@ -60,6 +64,9 @@ class FakeFlagSource implements FlagSource {
 /// the same [fetchGate]/[throwOnFetch] hooks as [FakeFlagSource].
 class FakeLicenseSource implements LicenseSource {
   LicenseTier _tier = LicenseTier.free;
+
+  /// Number of times [fetch] has been called.
+  int fetchCount = 0;
 
   /// When set, `fetch()` awaits this before returning.
   Future<void>? fetchGate;
@@ -85,6 +92,7 @@ class FakeLicenseSource implements LicenseSource {
     String? licenseKey,
     required String installationId,
   }) async {
+    fetchCount++;
     if (fetchGate != null) await fetchGate;
     if (throwOnFetch) {
       throw Exception('Simulated license source failure');

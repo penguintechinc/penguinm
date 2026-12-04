@@ -11,15 +11,27 @@ final featureFlagsProvider = Provider<FeatureFlags>(
 
 /// Provider family evaluating a single flag [key] against the app's
 /// [featureFlagsProvider] instance; convenient for `ref.watch(flagProvider('x'))`
-/// call sites that only need one flag's boolean value.
+/// call sites that only need one flag's boolean value. Watches
+/// [flagRevisionProvider] so callers rebuild on every [FeatureFlags.refresh].
 final flagProvider = Provider.family<bool, String>((ref, key) {
+  ref.watch(flagRevisionProvider);
   return ref.watch(featureFlagsProvider).isEnabled(key);
 });
 
-/// Stream provider over [FeatureFlags.changes], added beyond spec §4.6 so
-/// [FeatureGate] (and any other widget) can `ref.watch` it to rebuild
-/// whenever a [FeatureFlags.refresh] changes flags or tier — `ref.listen`
-/// alone does not trigger a widget rebuild.
+/// Monotonically-increasing revision stream over [FeatureFlags.changes].
+///
+/// Unlike [flagChangesProvider] (`StreamProvider<void>`, where Riverpod's
+/// `AsyncData(null) == AsyncData(null)` equality suppresses notifications
+/// after the first emission), emitting a distinct integer per refresh
+/// guarantees watchers rebuild on every [FeatureFlags.refresh].
+final flagRevisionProvider = StreamProvider<int>((ref) {
+  var v = 0;
+  return ref.watch(featureFlagsProvider).changes.map((_) => ++v);
+});
+
+/// Stream provider over [FeatureFlags.changes], retained for backward
+/// compatibility; internal watchers ([flagProvider], `FeatureGate`) use
+/// [flagRevisionProvider] so 2nd+ refreshes also trigger rebuilds.
 final flagChangesProvider = StreamProvider<void>((ref) {
   final flags = ref.watch(featureFlagsProvider);
   return flags.changes;

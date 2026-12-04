@@ -119,6 +119,11 @@ class Telemetry {
   DateTime? _lastExportWarnAt;
   int _lastReportedDropped = 0;
 
+  /// Whether anonymized logs and traces are exported on [flush] (metrics
+  /// remain enabled unless the exporter is `NoopExporter`). Users can opt
+  /// out at runtime in the mobile app.
+  bool exportLogsAndTraces = true;
+
   /// Total records ever dropped: evicted from a full queue, plus records
   /// lost to failed exports. Also periodically reported as the
   /// `telemetry.dropped` counter on [meter].
@@ -133,7 +138,7 @@ class Telemetry {
     final spans = _spanQueue.drain();
     final metrics = meter.collect();
 
-    if (logs.isNotEmpty) {
+    if (exportLogsAndTraces && logs.isNotEmpty) {
       _afterExport('logs', logs.length, await _exporter.exportLogs(logs));
     }
     if (metrics.isNotEmpty) {
@@ -143,7 +148,7 @@ class Telemetry {
         await _exporter.exportMetrics(metrics),
       );
     }
-    if (spans.isNotEmpty) {
+    if (exportLogsAndTraces && spans.isNotEmpty) {
       _afterExport('spans', spans.length, await _exporter.exportSpans(spans));
     }
 

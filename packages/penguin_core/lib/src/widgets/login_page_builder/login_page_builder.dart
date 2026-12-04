@@ -53,6 +53,12 @@ class LoginPageBuilder extends StatefulWidget {
     this.allowedLinkSchemes = const {},
     this.onSocialLoginInitiated,
     this.showRememberMe = true,
+    this.passkeyEnabled = false,
+    this.onPasskeyLogin,
+    this.autoDiscoverAuthMethods = true,
+    this.providersPath = '/api/v1/auth/providers',
+    this.ssoOptionsPath = '/api/v1/auth/sso/options',
+    this.discoveryApplicationId,
     this.footer,
     this.tokenStorage,
     this.httpClient,
@@ -123,6 +129,26 @@ class LoginPageBuilder extends StatefulWidget {
   /// Whether to show the "Remember Me" checkbox.
   final bool showRememberMe;
 
+  /// Whether to show a "Sign in with Passkey" button.
+  final bool passkeyEnabled;
+
+  /// Called when the user taps "Sign in with Passkey".
+  final VoidCallback? onPasskeyLogin;
+
+  /// Whether to query [providersPath] and [ssoOptionsPath] on the upstream
+  /// host to automatically discover passkey, OAuth2, OIDC, and SAML login
+  /// methods (default `true`).
+  final bool autoDiscoverAuthMethods;
+
+  /// Upstream endpoint path for enabled auth providers.
+  final String providersPath;
+
+  /// Upstream endpoint path for enabled tenant SSO options.
+  final String ssoOptionsPath;
+
+  /// Optional application/client ID used for discovered OAuth2/SSO providers.
+  final String? discoveryApplicationId;
+
   /// Custom footer widget; if null, a default footer is shown.
   final Widget? footer;
 
@@ -149,6 +175,9 @@ class _LoginPageBuilderState extends State<LoginPageBuilder> {
   bool _isSubmitting = false;
   String? _errorMessage;
   bool _showMfa = false;
+  List<SocialProvider> _discoveredProviders = const [];
+  bool _discoveredPasskeyEnabled = false;
+  String? _lastDiscoveredLoginUrl;
 
   late final CaptchaNotifier _captchaNotifier;
   late final CookieConsentNotifier _cookieConsentNotifier;
@@ -165,6 +194,205 @@ class _LoginPageBuilderState extends State<LoginPageBuilder> {
     );
     _cookieConsentNotifier.load();
     _cookieConsentNotifier.addListener(_onConsentChanged);
+    _maybeDiscoverAuthMethods();
+  }
+
+  @override
+  void didUpdateWidget(covariant LoginPageBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.apiConfig.loginUrl != widget.apiConfig.loginUrl ||
+        oldWidget.autoDiscoverAuthMethods != widget.autoDiscoverAuthMethods) {
+      _maybeDiscoverAuthMethods();
+    }
+  }
+
+  void _maybeDiscoverAuthMethods() {
+    if (!widget.autoDiscoverAuthMethods || widget.socialProviders.isNotEmpty) {
+      return;
+    }
+    final loginUrl = widget.apiConfig.loginUrl;
+    if (_lastDiscoveredLoginUrl == loginUrl) return;
+    _lastDiscoveredLoginUrl = loginUrl;
+    unawaited(_discoverAuthMethods(loginUrl));
+  }
+
+  Future<void> _discoverAuthMethods(String loginUrl) async {
+    final baseUri = Uri.tryParse(loginUrl);
+    if (baseUri == null || !baseUri.hasScheme || !baseUri.hasAuthority) return;
+
+    final appId =
+        widget.discoveryApplicationId ??
+        widget.branding.appName.toLowerCase().replaceAll(' ', '_');
+    final discovered = <SocialProvider>[];
+    var passkey = false;
+
+    final ownedClient = widget.httpClient == null ? http.Client() : null;
+    final client = widget.httpClient ?? ownedClient!;
+
+    try {
+      final providersUri = baseUri.replace(
+        path: widget.providersPath,
+        queryParameters: null,
+      );
+      final providersJson = await _getJson(client, providersUri);
+      if (providersJson != null) {
+        if (providersJson['passkey'] == true ||
+            providersJson['passkeyEnabled'] == true) {
+          passkey = true;
+        }
+        final raw = providersJson['providers'] as List<Object?>? ?? const [];
+        for (final item in raw) {
+          final map = _asMap(item);
+          final enabled = (map['enabled'] as bool?) ?? true;
+          if (!enabled) continue;
+          final id =
+              ((map['id'] ?? map['provider'] ?? map['name']) as String?)
+                  ?.toLowerCase() ??
+              '';
+          if (id == 'passkey' || id == 'webauthn') {
+            passkey = true;
+            continue;
+          }
+          if (id.isNotEmpty) {
+            discovered.add(
+              _mapSocialProvider(
+                id,
+                baseUri,
+                label: map['displayName'] as String? ?? map['label'] as String?,
+                applicationId: appId,
+              ),
+            );
+          }
+        }
+      }
+
+      final ssoUri = baseUri.replace(
+        path: widget.ssoOptionsPath,
+        queryParameters: null,
+      );
+      final ssoJson = await _getJson(client, ssoUri);
+      if (ssoJson != null) {
+        final options = ssoJson['options'] as List<Object?>? ?? const [];
+        for (final opt in options) {
+          final map = _asMap(opt);
+          final type = (map['type'] as String?)?.toLowerCase() ?? 'oidc';
+          final label =
+              (map['name'] ?? map['displayName'] ?? map['label']) as String? ??
+              'SSO';
+          final publicId = (map['publicId'] ?? map['id']) as String? ?? '';
+          final startUrl = publicId.isNotEmpty
+              ? baseUri
+                    .replace(path: '/api/v1/auth/sso/$publicId/start')
+                    .toString()
+              : baseUri.replace(path: '/login').toString();
+          if (type == 'saml') {
+            discovered.add(
+              SAMLProvider(
+                idpSsoUrl: startUrl,
+                entityId: appId,
+                acsUrl: baseUri
+                    .replace(path: '/api/v1/auth/sso/$publicId/acs')
+                    .toString(),
+                label: label,
+              ),
+            );
+          } else {
+            discovered.add(
+              OIDCProvider(
+                issuerUrl: startUrl,
+                clientId: appId,
+                redirectUri: '$appId://oauth/callback',
+                label: label,
+              ),
+            );
+          }
+        }
+      }
+    } finally {
+      ownedClient?.close();
+    }
+
+    if (!mounted || _lastDiscoveredLoginUrl != loginUrl) return;
+    setState(() {
+      _discoveredProviders = discovered;
+      _discoveredPasskeyEnabled = passkey;
+    });
+  }
+
+  Future<Map<String, Object?>?> _getJson(http.Client client, Uri uri) async {
+    try {
+      final resp = await client
+          .get(uri, headers: const {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+      return _asMap(jsonDecode(resp.body));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Map<String, Object?> _asMap(Object? value) {
+    if (value is Map<String, Object?>) return value;
+    if (value is Map) return value.map((k, v) => MapEntry(k.toString(), v));
+    return const <String, Object?>{};
+  }
+
+  static SocialProvider _mapSocialProvider(
+    String id,
+    Uri baseUri, {
+    String? label,
+    required String applicationId,
+  }) {
+    final redirectUri = '$applicationId://oauth/callback';
+    final authUrl = baseUri.replace(path: '/api/v1/auth/oauth/$id').toString();
+    return switch (id) {
+      'google' => BuiltInOAuth2Provider(
+        provider: BuiltInProviderType.google,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+      'github' => BuiltInOAuth2Provider(
+        provider: BuiltInProviderType.github,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+      'microsoft' => BuiltInOAuth2Provider(
+        provider: BuiltInProviderType.microsoft,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+      'apple' => BuiltInOAuth2Provider(
+        provider: BuiltInProviderType.apple,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+      'twitch' => BuiltInOAuth2Provider(
+        provider: BuiltInProviderType.twitch,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+      'discord' => BuiltInOAuth2Provider(
+        provider: BuiltInProviderType.discord,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+      _ => CustomOAuth2Provider(
+        label: label ?? id[0].toUpperCase() + id.substring(1),
+        authUrl: authUrl,
+        clientId: applicationId,
+        redirectUri: redirectUri,
+      ),
+    };
+  }
+
+  Future<void> _launchPasskeyFlow() async {
+    final baseUri = Uri.tryParse(widget.apiConfig.loginUrl);
+    if (baseUri == null) return;
+    final uri = baseUri.replace(
+      path: '/login',
+      queryParameters: const {'method': 'passkey'},
+    );
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   @override
@@ -520,10 +748,38 @@ class _LoginPageBuilderState extends State<LoginPageBuilder> {
           // Login form
           _buildForm(colors),
 
+          // Passkey sign-in button (when enabled on upstream host)
+          if (widget.passkeyEnabled || _discoveredPasskeyEnabled) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                key: const Key('login_passkey_button'),
+                onPressed:
+                    widget.onPasskeyLogin ??
+                    () => unawaited(_launchPasskeyFlow()),
+                icon: const Icon(Icons.key_outlined, size: 18),
+                label: const Text('Sign in with Passkey'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.socialButtonText,
+                  backgroundColor: colors.socialButtonBackground,
+                  side: BorderSide(color: colors.socialButtonBorder),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+          ],
+
           // Social login buttons
-          if (widget.socialProviders.isNotEmpty)
+          if (widget.socialProviders.isNotEmpty ||
+              _discoveredProviders.isNotEmpty)
             SocialLoginButtons(
-              providers: widget.socialProviders,
+              providers: widget.socialProviders.isNotEmpty
+                  ? widget.socialProviders
+                  : _discoveredProviders,
               onProviderTap: _handleSocialLogin,
               buttonBackground: colors.socialButtonBackground,
               buttonBorder: colors.socialButtonBorder,

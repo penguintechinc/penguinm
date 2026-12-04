@@ -213,6 +213,15 @@ void main() {
         expect((body as Map<String, Object?>)['name'], equals('widget'));
       },
     );
+
+    test('close forwards to inner client', () {
+      final inner = ScriptedClientBuilder().build();
+      final client = SanitizedLogClient(inner: inner);
+
+      expect(inner.closed, isFalse);
+      client.close();
+      expect(inner.closed, isTrue);
+    });
   });
 }
 

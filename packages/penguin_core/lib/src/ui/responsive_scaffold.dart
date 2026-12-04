@@ -20,7 +20,8 @@ class ResponsiveScaffold extends StatelessWidget {
     this.appBar,
   });
 
-  /// Navigation destinations; must be non-empty.
+  /// Navigation destinations; navigation chrome is shown when two or more
+  /// destinations are provided.
   final List<NavigationDestinationSpec> destinations;
 
   /// The index of the currently selected destination.
@@ -38,12 +39,13 @@ class ResponsiveScaffold extends StatelessWidget {
   /// Optional app bar to display above the scaffold.
   final PreferredSizeWidget? appBar;
 
+  bool get _hasNavigation => destinations.length >= 2;
+
+  bool get _isValidSelection =>
+      selectedIndex >= 0 && selectedIndex < destinations.length;
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(appBar: appBar, body: _buildBody(context));
-  }
-
-  Widget _buildBody(BuildContext context) {
     final formFactor = FormFactor.of(context);
     return switch (formFactor) {
       FormFactor.phone => _buildPhoneLayout(context),
@@ -54,41 +56,46 @@ class ResponsiveScaffold extends StatelessWidget {
 
   Widget _buildPhoneLayout(BuildContext context) {
     return Scaffold(
+      appBar: appBar,
       body: body,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex,
-        onDestinationSelected: onSelect,
-        destinations: destinations
-            .map(
-              (d) => NavigationDestination(
-                icon: Icon(d.icon),
-                selectedIcon: Icon(d.selectedIcon),
-                label: d.label,
-              ),
+      bottomNavigationBar: _hasNavigation
+          ? NavigationBar(
+              selectedIndex: _isValidSelection ? selectedIndex : 0,
+              onDestinationSelected: onSelect,
+              destinations: destinations
+                  .map(
+                    (d) => NavigationDestination(
+                      icon: Icon(d.icon),
+                      selectedIcon: Icon(d.selectedIcon),
+                      label: d.label,
+                    ),
+                  )
+                  .toList(),
             )
-            .toList(),
-      ),
+          : null,
     );
   }
 
   Widget _buildTabletLayout(BuildContext context) {
     return Scaffold(
+      appBar: appBar,
       body: Row(
         children: [
-          NavigationRail(
-            selectedIndex: selectedIndex,
-            onDestinationSelected: onSelect,
-            labelType: NavigationRailLabelType.all,
-            destinations: destinations
-                .map(
-                  (d) => NavigationRailDestination(
-                    icon: Icon(d.icon),
-                    selectedIcon: Icon(d.selectedIcon),
-                    label: Text(d.label),
-                  ),
-                )
-                .toList(),
-          ),
+          if (_hasNavigation)
+            NavigationRail(
+              selectedIndex: _isValidSelection ? selectedIndex : null,
+              onDestinationSelected: onSelect,
+              labelType: NavigationRailLabelType.all,
+              destinations: destinations
+                  .map(
+                    (d) => NavigationRailDestination(
+                      icon: Icon(d.icon),
+                      selectedIcon: Icon(d.selectedIcon),
+                      label: Text(d.label),
+                    ),
+                  )
+                  .toList(),
+            ),
           Expanded(child: body),
         ],
       ),
@@ -96,6 +103,19 @@ class ResponsiveScaffold extends StatelessWidget {
   }
 
   Widget _buildExpandedLayout(BuildContext context) {
+    return Scaffold(
+      appBar: appBar,
+      body: Row(
+        children: [
+          if (_hasNavigation) _buildSidebar(context),
+          Expanded(child: body),
+          ?detail,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebar(BuildContext context) {
     // The tablet NavigationRail and phone NavigationBar both derive their
     // chrome color from the theme's ColorScheme (M3 defaults them to
     // `surfaceContainer`). SidebarMenu's own default colorConfig is a fixed
@@ -132,40 +152,19 @@ class ResponsiveScaffold extends StatelessWidget {
       MenuCategory(
         collapsible: false,
         items: destinations
-            .asMap()
-            .entries
-            .map(
-              (e) => MenuItem(
-                name: e.value.label,
-                href: e.value.route,
-                icon: e.value.icon,
-              ),
-            )
+            .map((d) => MenuItem(name: d.label, href: d.route, icon: d.icon))
             .toList(),
       ),
     ];
 
-    final List<Widget> detailPane;
-    if (detail != null) {
-      detailPane = [detail!];
-    } else {
-      detailPane = const <Widget>[];
-    }
-
-    final children = <Widget>[
-      SidebarMenu(
-        categories: categories,
-        activePath: destinations[selectedIndex].route,
-        onItemTap: (item) {
-          final index = destinations.indexWhere((d) => d.route == item.href);
-          if (index >= 0) onSelect(index);
-        },
-        colorConfig: sidebarColors,
-      ),
-      Expanded(child: body),
-      ...detailPane,
-    ];
-
-    return Scaffold(body: Row(children: children));
+    return SidebarMenu(
+      categories: categories,
+      activePath: _isValidSelection ? destinations[selectedIndex].route : null,
+      onItemTap: (item) {
+        final index = destinations.indexWhere((d) => d.route == item.href);
+        if (index >= 0) onSelect(index);
+      },
+      colorConfig: sidebarColors,
+    );
   }
 }

@@ -8,6 +8,7 @@ export 'src/telemetry/instruments.dart';
 export 'src/telemetry/logger.dart';
 export 'src/telemetry/meter.dart';
 export 'src/telemetry/noop_exporter.dart';
+export 'src/telemetry/otel_txt_resolver.dart' show OtelTxtResolver;
 export 'src/telemetry/otlp_http_json_exporter.dart';
 export 'src/telemetry/otlp_json.dart';
 export 'src/telemetry/providers.dart';

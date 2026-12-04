@@ -103,6 +103,10 @@ Future<ProviderContainer> _runPenguinAppAndPump(
   ShellServices services = const ShellServices(),
   List<Override> overrides = const [],
 }) async {
+  // Bare runApp() triggers scheduleWarmUpFrame() before tester.pump() advances
+  // TestWidgetsFlutterBinding; resetEpoch() clears any prior test's virtual
+  // clock offset so LoadingView's CircularProgressIndicator ticks cleanly.
+  tester.binding.resetEpoch();
   await runPenguinApp(manifest, services: services, overrides: overrides);
   await tester.pump();
   return ProviderScope.containerOf(
@@ -142,6 +146,8 @@ void main() {
         final exporter = InMemoryTelemetryExporter();
         final authBackend = FakeAuthBackend()
           ..queueLogin(Result.ok(_session()));
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
         final services = ShellServices(
           connectivityMonitor: FakeConnectivityMonitor(),
           raspEngine: FakeRaspEngine(),
@@ -159,6 +165,8 @@ void main() {
           // client through `ShellServices` — see its class doc) fail fast
           // instead of hanging here, so no fake client is needed for them.
           flagCache: InMemoryFlagCache(),
+          keyValueStore: InMemoryKeyValueStore(),
+          offlineDatabase: db,
         );
 
         final container = await _runPenguinAppAndPump(
@@ -203,6 +211,8 @@ void main() {
       'uses the exact injected ConnectivityMonitor instance, with no duplicate-override assertion',
       (tester) async {
         final fakeMonitor = FakeConnectivityMonitor();
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
         final services = ShellServices(
           connectivityMonitor: fakeMonitor,
           raspEngine: FakeRaspEngine(),
@@ -211,6 +221,8 @@ void main() {
           authBackend: FakeAuthBackend(),
           telemetryExporter: InMemoryTelemetryExporter(),
           flagCache: InMemoryFlagCache(),
+          keyValueStore: InMemoryKeyValueStore(),
+          offlineDatabase: db,
         );
 
         // Regression: this used to throw `AssertionError('Tried to

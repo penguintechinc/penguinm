@@ -21,6 +21,7 @@ dependencies:
   # Re-enabled (round 1): the win32 conflict was with file_picker 8.3.7,
   # now re-pinned to 12.3.0 (no win32 dependency) — see flutter_libs/pubspec.yaml.
   package_info_plus: 10.2.1
+  shared_preferences: 2.5.5
   # SiblingAppLauncher's default UrlLauncher (spec §4.10): deep link, then store fallback.
   url_launcher: 6.3.2
 

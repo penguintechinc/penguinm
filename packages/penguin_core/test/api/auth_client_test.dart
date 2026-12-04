@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as testing;
 import 'package:flutter_test/flutter_test.dart';
@@ -195,6 +196,101 @@ void main() {
       expect(responses[1].statusCode, equals(200));
       expect(fakeTokens.refreshCalls, equals(1));
     });
+
+    test('drains/cancels 401 response stream before replaying', () async {
+      final fakeTokens = _FakeTokenProvider('old-token', 'new-token');
+      var cancelledBeforeReplay = false;
+      var firstListened = false;
+      var firstCancelled = false;
+      var attempt = 0;
+
+      // Never close this controller — if AuthClient fails to cancel it before
+      // replaying, the stream would remain open and leaked.
+      final staleController = StreamController<List<int>>(
+        onListen: () => firstListened = true,
+        onCancel: () => firstCancelled = true,
+      );
+      staleController.add(utf8.encode('unauthorized'));
+      addTearDown(staleController.close);
+
+      final inner = _StreamingClient((request) async {
+        attempt++;
+        if (attempt == 1) {
+          return http.StreamedResponse(staleController.stream, 401);
+        }
+        cancelledBeforeReplay = firstCancelled;
+        return http.StreamedResponse(
+          Stream<List<int>>.value(utf8.encode('{"ok":true}')),
+          200,
+        );
+      });
+
+      final client = AuthClient(inner: inner, tokens: fakeTokens);
+      final response = await client.get(Uri.parse('http://example.com/api'));
+
+      expect(response.statusCode, equals(200));
+      expect(response.body, equals('{"ok":true}'));
+      expect(firstListened, isTrue);
+      expect(firstCancelled, isTrue);
+      expect(cancelledBeforeReplay, isTrue);
+    });
+
+    test('does not drain 401 stream when refresh fails', () async {
+      final fakeTokens = _FakeTokenProvider.withRefreshFailure('token');
+      var cancelledDuringSend = false;
+
+      final controller = StreamController<List<int>>(
+        onCancel: () => cancelledDuringSend = true,
+      );
+      controller.add(utf8.encode('unauthorized-detail'));
+      unawaited(controller.close());
+
+      final inner = _StreamingClient(
+        (_) async => http.StreamedResponse(controller.stream, 401),
+      );
+
+      final client = AuthClient(inner: inner, tokens: fakeTokens);
+      final streamed = await client.send(
+        http.Request('GET', Uri.parse('http://example.com/api')),
+      );
+
+      expect(streamed.statusCode, equals(401));
+      expect(cancelledDuringSend, isFalse);
+      expect(
+        await streamed.stream.bytesToString(),
+        equals('unauthorized-detail'),
+      );
+    });
+
+    test('discards 401 stream when refresh throws', () async {
+      final fakeTokens = _ThrowingRefreshTokenProvider();
+      var cancelled = false;
+
+      final controller = StreamController<List<int>>(
+        onCancel: () => cancelled = true,
+      );
+      addTearDown(controller.close);
+
+      final inner = _StreamingClient(
+        (_) async => http.StreamedResponse(controller.stream, 401),
+      );
+
+      final client = AuthClient(inner: inner, tokens: fakeTokens);
+      await expectLater(
+        client.get(Uri.parse('http://example.com/api')),
+        throwsStateError,
+      );
+      expect(cancelled, isTrue);
+    });
+
+    test('close forwards to inner client', () {
+      final inner = ScriptedClientBuilder().build();
+      final client = AuthClient(inner: inner, tokens: _FakeTokenProvider('t'));
+
+      expect(inner.closed, isFalse);
+      client.close();
+      expect(inner.closed, isTrue);
+    });
   });
 }
 
@@ -265,4 +361,28 @@ class _CountingRefreshTokenProvider implements TokenProvider {
 
   @override
   Stream<AuthEvent> get events => const Stream.empty();
+}
+
+class _ThrowingRefreshTokenProvider implements TokenProvider {
+  @override
+  Future<String?> accessToken() async => 'old-token';
+
+  @override
+  Future<bool> refresh() async => throw StateError('refresh failed');
+
+  @override
+  Stream<AuthEvent> get events => const Stream.empty();
+}
+
+class _StreamingClient extends http.BaseClient {
+  _StreamingClient(this._handler);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest request)
+  _handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.finalize();
+    return _handler(request);
+  }
 }

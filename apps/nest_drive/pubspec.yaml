@@ -1,0 +1,37 @@
+name: nest_drive
+description: Nest Drive mobile app
+version: 0.1.0+1
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: '>=3.12.2 <4.0.0'
+  flutter: '>=3.44.8'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  flutter_riverpod: 3.4.3
+  go_router: 17.5.0
+  http: 1.6.0
+
+  penguin_app_shell:
+    path: ../../shells/penguin_app_shell
+  penguin_core:
+    path: ../../packages/penguin_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+
+  mocktail: 1.0.5
+  penguin_lints:
+    path: ../../packages/penguin_lints
+  penguin_testing:
+    path: ../../packages/penguin_testing
+
+flutter:
+  uses-material-design: true

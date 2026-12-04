@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -193,7 +195,7 @@ void main() {
       flagSource.setFlagValue('penguinm.feature', false);
       await flags.refresh();
       // `changes` is a broadcast stream: `add()` delivers to listeners on a
-      // microtask, so `flagChangesProvider` hasn't observed the event yet.
+      // microtask, so `flagRevisionProvider` hasn't observed the event yet.
       // One pump flushes that microtask and schedules the rebuild frame;
       // a second pump renders it. Deliberately explicit pumps rather than
       // `pumpAndSettle()` — no animation/timer here needs an open-ended
@@ -204,7 +206,79 @@ void main() {
 
       expect(find.text('Feature hidden'), findsOneWidget);
       expect(find.text('Feature visible'), findsNothing);
+
+      // A 2nd refresh in the same ProviderScope must also rebuild FeatureGate.
+      flagSource.setFlagValue('penguinm.feature', true);
+      await flags.refresh();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Feature visible'), findsOneWidget);
+      expect(find.text('Feature hidden'), findsNothing);
     });
+
+    testWidgets(
+      'reacts to 2nd+ refresh after background initialize and tier change',
+      (tester) async {
+        final gate = Completer<void>();
+        final flagSource = FakeFlagSource()
+          ..fetchGate = gate.future
+          ..setFlagValue('penguinm.feature', true);
+        final licenseSource = FakeLicenseSource()..setTier(LicenseTier.free);
+        final flags = FeatureFlags(
+          config: FlagsConfig(
+            productKey: 'penguinm',
+            posthogHost: 'https://posthog.example.com',
+            posthogProjectKey: 'test-key',
+            licenseServerUrl: Uri.parse('https://license.example.com'),
+          ),
+          flags: flagSource,
+          license: licenseSource,
+          cache: FlagCache(),
+          log: ConsoleLogger(sink: (_) {}),
+        );
+        await flags.initialize(distinctId: 'test');
+        addTearDown(flags.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [featureFlagsProvider.overrideWithValue(flags)],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: FeatureGate(
+                  flag: 'penguinm.feature',
+                  tier: LicenseTier.professional,
+                  fallback: Text('Premium hidden'),
+                  child: Text('Premium visible'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Premium hidden'), findsOneWidget);
+
+        // 1st emission: background initialize completes (flag true, tier free).
+        gate.complete();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Premium hidden'), findsOneWidget);
+
+        // 2nd emission: license tier upgrades to professional -> must rebuild.
+        licenseSource.setTier(LicenseTier.professional);
+        await flags.refresh();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Premium visible'), findsOneWidget);
+
+        // 3rd emission: flag turns off -> must rebuild back to fallback.
+        flagSource.setFlagValue('penguinm.feature', false);
+        await flags.refresh();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Premium hidden'), findsOneWidget);
+      },
+    );
 
     testWidgets('shows empty SizedBox when fallback omitted', (tester) async {
       final flagSource = FakeFlagSource()

@@ -13,6 +13,7 @@ import 'package:penguin_core/src/offline/connectivity_monitor.dart';
 import 'package:penguin_core/src/offline/offline_database.dart';
 import 'package:penguin_core/src/offline/pending_write.dart';
 import 'package:penguin_core/src/offline/sync_queue.dart';
+import 'package:penguin_testing/penguin_testing.dart' show FakeClock;
 
 import 'support/api_test_support.dart';
 
@@ -80,6 +81,17 @@ PenguinApiClient _apiClient(
     inner: MockClient(scripted.handle),
     retry: const RetryPolicy(maxAttempts: 1),
   );
+}
+
+Future<(ConnectivityMonitor, StreamController<List<ConnectivityResult>>)>
+_startedConnectivity(List<ConnectivityResult> initial) async {
+  final plugin = _MockConnectivity();
+  final changes = StreamController<List<ConnectivityResult>>.broadcast();
+  when(() => plugin.checkConnectivity()).thenAnswer((_) async => initial);
+  when(() => plugin.onConnectivityChanged).thenAnswer((_) => changes.stream);
+  final monitor = ConnectivityMonitor(plugin: plugin);
+  await monitor.start();
+  return (monitor, changes);
 }
 
 void main() {
@@ -970,5 +982,190 @@ void main() {
 
       expect(db.select('SELECT * FROM pending_writes'), isEmpty);
     });
+
+    test(
+      'retryDeadLetter immediately drains when connectivity is online',
+      () async {
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
+        final (connectivity, changes) = await _startedConnectivity([
+          ConnectivityResult.wifi,
+        ]);
+        addTearDown(changes.close);
+        addTearDown(connectivity.dispose);
+
+        final scripted = ScriptedResponses([
+          jsonResponse(422),
+          jsonResponse(200),
+        ]);
+        final queue = SyncQueue(
+          db: db,
+          api: _apiClient(scripted),
+          connectivity: connectivity,
+          log: ConsoleLogger(),
+        );
+        addTearDown(queue.dispose);
+
+        final depths = <int>[];
+        final sub = queue.depth.listen(depths.add);
+        addTearDown(sub.cancel);
+
+        await queue.enqueue(
+          _write(id: 'w1', idempotencyKey: 'idem-online', path: '/orders'),
+        );
+        final firstReport = await queue.drain();
+        expect(firstReport.deadLettered, 1);
+        expect(await queue.deadLetterBacklog(), hasLength(1));
+
+        await queue.retryDeadLetter('w1');
+        await pumpEventQueue();
+
+        expect(await queue.deadLetterBacklog(), isEmpty);
+        expect(db.select('SELECT * FROM pending_writes'), isEmpty);
+        expect(scripted.seen, hasLength(2));
+        expect(scripted.seen.last.url.path, '/orders');
+        expect(scripted.seen.last.headers['idempotency-key'], 'idem-online');
+        expect(depths, [1, 0, 1, 0]);
+      },
+    );
+
+    test(
+      'retryDeadLetter leaves the write queued without draining when offline',
+      () async {
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
+        final (connectivity, changes) = await _startedConnectivity([
+          ConnectivityResult.none,
+        ]);
+        addTearDown(changes.close);
+        addTearDown(connectivity.dispose);
+
+        final scripted = ScriptedResponses([
+          jsonResponse(422),
+          jsonResponse(200),
+        ]);
+        final queue = SyncQueue(
+          db: db,
+          api: _apiClient(scripted),
+          connectivity: connectivity,
+          log: ConsoleLogger(),
+        );
+        addTearDown(queue.dispose);
+
+        await queue.enqueue(
+          _write(id: 'w1', idempotencyKey: 'idem-offline', path: '/orders'),
+        );
+        final firstReport = await queue.drain();
+        expect(firstReport.deadLettered, 1);
+        expect(scripted.seen, hasLength(1));
+
+        await queue.retryDeadLetter('w1');
+        await pumpEventQueue();
+
+        expect(scripted.seen, hasLength(1));
+        expect(await queue.deadLetterBacklog(), isEmpty);
+        final pending = db.select('SELECT * FROM pending_writes WHERE id = ?', [
+          'w1',
+        ]);
+        expect(pending, hasLength(1));
+        expect(pending.single['attempts'], 0);
+        expect(pending.single['last_error'], isNull);
+
+        changes.add([ConnectivityResult.wifi]);
+        await pumpEventQueue();
+
+        expect(scripted.seen, hasLength(2));
+        expect(db.select('SELECT * FROM pending_writes'), isEmpty);
+      },
+    );
+
+    test(
+      'retryDeadLetter on an unknown id while online does not trigger a drain',
+      () async {
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
+        final (connectivity, changes) = await _startedConnectivity([
+          ConnectivityResult.wifi,
+        ]);
+        addTearDown(changes.close);
+        addTearDown(connectivity.dispose);
+
+        final scripted = ScriptedResponses([]);
+        final queue = SyncQueue(
+          db: db,
+          api: _apiClient(scripted),
+          connectivity: connectivity,
+          log: ConsoleLogger(),
+        );
+        addTearDown(queue.dispose);
+
+        db.execute(
+          '''
+          INSERT INTO pending_writes
+            (id, created_at, method, path, body, idempotency_key, attempts, last_error)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ''',
+          ['other', 1000, 'POST', '/other', null, 'k-other', 0, null],
+        );
+
+        await queue.retryDeadLetter('missing');
+        await pumpEventQueue();
+
+        expect(scripted.seen, isEmpty);
+        expect(db.select('SELECT * FROM pending_writes'), hasLength(1));
+      },
+    );
+
+    test(
+      'uses injected Clock for dead_letters.failed_at and retryDeadLetter created_at',
+      () async {
+        final db = OfflineDatabase.inMemory();
+        addTearDown(db.close);
+        final (connectivity, changes) = await _startedConnectivity([
+          ConnectivityResult.none,
+        ]);
+        addTearDown(changes.close);
+        addTearDown(connectivity.dispose);
+
+        final failedTime = DateTime(2026, 3, 1, 12, 0);
+        final retryTime = DateTime(2026, 3, 1, 15, 30);
+        final clock = FakeClock(failedTime);
+
+        final scripted = ScriptedResponses([jsonResponse(422)]);
+        final queue = SyncQueue(
+          db: db,
+          api: _apiClient(scripted),
+          connectivity: connectivity,
+          log: ConsoleLogger(),
+          clock: clock,
+        );
+        addTearDown(queue.dispose);
+
+        await queue.enqueue(
+          _write(id: 'w1', createdAt: DateTime(2026, 3, 1, 9, 0)),
+        );
+        await queue.drain();
+
+        final deadRows = db.select(
+          'SELECT failed_at FROM dead_letters WHERE id = ?',
+          ['w1'],
+        );
+        expect(deadRows, hasLength(1));
+        expect(deadRows.single['failed_at'], failedTime.millisecondsSinceEpoch);
+
+        clock.set(retryTime);
+        await queue.retryDeadLetter('w1');
+
+        final pendingRows = db.select(
+          'SELECT created_at FROM pending_writes WHERE id = ?',
+          ['w1'],
+        );
+        expect(pendingRows, hasLength(1));
+        expect(
+          pendingRows.single['created_at'],
+          retryTime.millisecondsSinceEpoch,
+        );
+      },
+    );
   });
 }

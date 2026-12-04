@@ -47,9 +47,18 @@ class ScriptedClient extends http.BaseClient {
   /// Index of the next script to use (scripts are consumed in order).
   int _scriptIndex = 0;
 
+  /// Whether [close] has been called on this client.
+  bool closed = false;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) =>
       _mock.send(request);
+
+  @override
+  void close() {
+    closed = true;
+    _mock.close();
+  }
 }
 
 /// A single scripted (predicate, response) pair.

@@ -96,6 +96,11 @@ class SanitizedLogClient extends http.BaseClient {
       return LogSanitizer.scrubText(body);
     }
   }
+
+  @override
+  void close() {
+    _inner.close();
+  }
 }
 
 /// Fallback logger used only when no [PenguinLogger] is injected — every

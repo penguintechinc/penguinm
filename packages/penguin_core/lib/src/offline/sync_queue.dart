@@ -63,7 +63,8 @@ class SyncQueue {
   /// automatically whenever [connectivity] transitions from offline to
   /// online. [retry] governs this queue's own attempt budget (separate
   /// from [api]'s internal retry policy) — defaults to 5 attempts, matching
-  /// spec §4.7.
+  /// spec §4.7. [clock] defaults to [SystemClock] and stamps dead-letter
+  /// failure times and retried-write timestamps.
   SyncQueue({
     required this._db,
     required this._api,
@@ -72,7 +73,9 @@ class SyncQueue {
     this._metrics = const NoopMetricsSink(),
     this._retry = const RetryPolicy(maxAttempts: 5),
     Random? random,
+    Clock? clock,
   }) : _rng = random ?? Random(),
+       _clock = clock ?? const SystemClock(),
        _lastStatus = _connectivity.current {
     _connectivitySubscription = _connectivity.status.listen(
       _onConnectivityChanged,
@@ -86,6 +89,7 @@ class SyncQueue {
   final MetricsSink _metrics;
   final RetryPolicy _retry;
   final Random _rng;
+  final Clock _clock;
   late final StreamSubscription<ConnectivityStatus> _connectivitySubscription;
   ConnectivityStatus _lastStatus;
   bool _draining = false;
@@ -362,7 +366,7 @@ class SyncQueue {
           write.idempotencyKey,
           write.attempts,
           write.lastError,
-          DateTime.now().millisecondsSinceEpoch,
+          _clock.now().millisecondsSinceEpoch,
           statusCode,
           reason,
         ],
@@ -392,7 +396,8 @@ class SyncQueue {
   /// attempt budget (`attempts` reset to 0) and its original
   /// `Idempotency-Key` preserved (so a retry can never be double-applied if
   /// the original request actually reached the server), then emits the
-  /// updated [depth]. A no-op if [id] isn't in the backlog.
+  /// updated [depth] and triggers a [drain] immediately if currently online.
+  /// A no-op if [id] isn't in the backlog.
   Future<void> retryDeadLetter(String id) async {
     final rows = _db.select('SELECT * FROM dead_letters WHERE id = ?', [id]);
     if (rows.isEmpty) return;
@@ -407,7 +412,7 @@ class SyncQueue {
         ''',
         [
           row['id'],
-          DateTime.now().millisecondsSinceEpoch,
+          _clock.now().millisecondsSinceEpoch,
           row['method'],
           row['path'],
           row['body'],
@@ -416,6 +421,9 @@ class SyncQueue {
       );
     });
     _emitDepth();
+    if (_connectivity.current == ConnectivityStatus.online) {
+      unawaited(drain());
+    }
   }
 
   void _emitDepth() {

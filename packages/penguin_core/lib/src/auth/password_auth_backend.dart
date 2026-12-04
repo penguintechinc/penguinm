@@ -36,6 +36,17 @@ class PasswordAuthBackend implements AuthBackend {
   final Clock _clock;
   late final PasswordAuthConfig _passwordConfig;
 
+  /// Resolves [path] relative to [apiBaseUrl] without dropping any path prefix
+  /// configured on [apiBaseUrl], normalizing slashes at the join boundary.
+  Uri resolveEndpoint(String path) {
+    final basePath = apiBaseUrl.path.replaceFirst(RegExp(r'/+$'), '');
+    final relativePath = path.replaceFirst(RegExp(r'^/+'), '');
+    final joinedPath = relativePath.isEmpty
+        ? (basePath.isEmpty ? '/' : basePath)
+        : '$basePath/$relativePath';
+    return apiBaseUrl.replace(path: joinedPath);
+  }
+
   @override
   Future<Result<Session>> login(LoginRequest request) async {
     try {
@@ -74,7 +85,7 @@ class PasswordAuthBackend implements AuthBackend {
       };
 
       // POST to login endpoint.
-      final url = apiBaseUrl.replace(path: _passwordConfig.loginPath);
+      final url = resolveEndpoint(_passwordConfig.loginPath);
       final response = await _client
           .post(
             url,
@@ -104,7 +115,13 @@ class PasswordAuthBackend implements AuthBackend {
       if (json.containsKey('success')) {
         try {
           final loginResponse = LoginResponse.fromJson(json);
-          return _sessionFromLoginResponse(loginResponse);
+          final rawExpiresIn = json['expires_in'];
+          return _sessionFromLoginResponse(
+            loginResponse,
+            expiresInSeconds: rawExpiresIn is num && rawExpiresIn.isFinite
+                ? rawExpiresIn.toInt()
+                : null,
+          );
         } catch (e) {
           return Result.err(UnknownFailure(e, StackTrace.current));
         }
@@ -123,7 +140,7 @@ class PasswordAuthBackend implements AuthBackend {
         return Result.err(AuthFailure(null, 'No refresh token available'));
       }
 
-      final url = apiBaseUrl.replace(path: _passwordConfig.refreshPath);
+      final url = resolveEndpoint(_passwordConfig.refreshPath);
       final payload = {'refresh_token': session.refreshToken};
 
       final response = await _client
@@ -144,7 +161,10 @@ class PasswordAuthBackend implements AuthBackend {
       }
 
       final json = jsonDecode(response.body) as Map<String, dynamic>;
-      return _sessionFromStandardResponse(json);
+      return _sessionFromStandardResponse(
+        json,
+        fallbackRefreshToken: session.refreshToken,
+      );
     } catch (e, st) {
       return Result.err(UnknownFailure(e, st));
     }
@@ -153,7 +173,7 @@ class PasswordAuthBackend implements AuthBackend {
   @override
   Future<Result<void>> logout(Session session) async {
     try {
-      final url = apiBaseUrl.replace(path: _passwordConfig.logoutPath);
+      final url = resolveEndpoint(_passwordConfig.logoutPath);
       final payload = {'access_token': session.accessToken};
 
       final response = await _client
@@ -180,7 +200,10 @@ class PasswordAuthBackend implements AuthBackend {
   }
 
   /// Creates a session from a standard OAuth2 response.
-  Result<Session> _sessionFromStandardResponse(Map<String, dynamic> json) {
+  Result<Session> _sessionFromStandardResponse(
+    Map<String, dynamic> json, {
+    String? fallbackRefreshToken,
+  }) {
     try {
       final accessToken = json['access_token'] as String?;
       if (accessToken == null) {
@@ -188,12 +211,20 @@ class PasswordAuthBackend implements AuthBackend {
       }
 
       final claims = JwtClaims.decode(accessToken);
-      final expiresIn = json['expires_in'] as int? ?? 3600;
-      final expiresAt = _clock.now().add(Duration(seconds: expiresIn));
+      final rawExpiresIn = json['expires_in'];
+      final expiresAt = rawExpiresIn is num && rawExpiresIn.isFinite
+          ? _clock.now().add(Duration(seconds: rawExpiresIn.toInt()))
+          : (claims.exp ?? _clock.now().add(const Duration(hours: 1)));
+
+      final responseRefreshToken = json['refresh_token'] as String?;
+      final refreshToken =
+          (responseRefreshToken != null && responseRefreshToken.isNotEmpty)
+          ? responseRefreshToken
+          : fallbackRefreshToken;
 
       final session = Session(
         accessToken: accessToken,
-        refreshToken: json['refresh_token'] as String?,
+        refreshToken: refreshToken,
         expiresAt: expiresAt,
         claims: claims,
       );
@@ -205,15 +236,21 @@ class PasswordAuthBackend implements AuthBackend {
   }
 
   /// Creates a session from a LoginResponse object.
-  Result<Session> _sessionFromLoginResponse(LoginResponse response) {
+  Result<Session> _sessionFromLoginResponse(
+    LoginResponse response, {
+    int? expiresInSeconds,
+  }) {
     try {
       if (!response.success || response.token == null) {
         return Result.err(AuthFailure(null, response.error ?? 'Login failed'));
       }
 
       final claims = JwtClaims.decode(response.token!);
-      // LoginResponse doesn't include expires_in, so assume 1 hour.
-      final expiresAt = _clock.now().add(const Duration(hours: 1));
+      final expiresAt =
+          claims.exp ??
+          (expiresInSeconds != null
+              ? _clock.now().add(Duration(seconds: expiresInSeconds))
+              : _clock.now().add(const Duration(hours: 1)));
 
       final session = Session(
         accessToken: response.token!,

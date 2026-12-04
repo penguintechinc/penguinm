@@ -5,6 +5,7 @@ import 'package:penguin_core/auth.dart';
 import 'package:penguin_core/contracts.dart';
 import 'package:penguin_core/state.dart';
 import 'package:penguin_core/flags.dart';
+import 'package:penguin_core/offline.dart' show OfflineDatabase;
 import 'package:penguin_core/rasp.dart';
 import 'package:penguin_core/telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
@@ -48,6 +49,20 @@ InMemoryFlagCache _flagCache({required bool raspDisabled}) => InMemoryFlagCache(
 );
 
 void main() {
+  ShellServices services({
+    required FakeRaspEngine raspEngine,
+    required bool raspDisabled,
+  }) {
+    final db = OfflineDatabase.inMemory();
+    addTearDown(db.close);
+    return ShellServices(
+      raspEngine: raspEngine,
+      flagCache: _flagCache(raspDisabled: raspDisabled),
+      keyValueStore: InMemoryKeyValueStore(),
+      offlineDatabase: db,
+    );
+  }
+
   group('Bootstrap.run RASP phase', () {
     test(
       'kill switch OFF + policy enabled starts the injected engine',
@@ -56,10 +71,7 @@ void main() {
         final manifest = _manifest(raspPolicy: const RaspPolicy(enabled: true));
         final result = await Bootstrap.run(
           manifest,
-          services: ShellServices(
-            raspEngine: fake,
-            flagCache: _flagCache(raspDisabled: false),
-          ),
+          services: services(raspEngine: fake, raspDisabled: false),
         );
 
         expect(fake.started, isTrue);
@@ -80,10 +92,7 @@ void main() {
       final manifest = _manifest(raspPolicy: const RaspPolicy(enabled: true));
       final result = await Bootstrap.run(
         manifest,
-        services: ShellServices(
-          raspEngine: fake,
-          flagCache: _flagCache(raspDisabled: true),
-        ),
+        services: services(raspEngine: fake, raspDisabled: true),
       );
 
       expect(fake.started, isFalse);
@@ -105,10 +114,7 @@ void main() {
         );
         final result = await Bootstrap.run(
           manifest,
-          services: ShellServices(
-            raspEngine: fake,
-            flagCache: _flagCache(raspDisabled: false),
-          ),
+          services: services(raspEngine: fake, raspDisabled: false),
         );
 
         expect(fake.started, isFalse);
@@ -137,10 +143,7 @@ void main() {
 
         final result = await Bootstrap.run(
           manifest,
-          services: ShellServices(
-            raspEngine: fake,
-            flagCache: _flagCache(raspDisabled: false),
-          ),
+          services: services(raspEngine: fake, raspDisabled: false),
         );
 
         expect(fake.started, isTrue);
@@ -179,6 +182,8 @@ void main() {
       void Function()? onBlock,
     }) async {
       final exporter = InMemoryTelemetryExporter();
+      final db = OfflineDatabase.inMemory();
+      addTearDown(db.close);
       final result = await Bootstrap.run(
         _manifest(),
         services: ShellServices(
@@ -190,6 +195,8 @@ void main() {
           raspIsRelease: isRelease,
           raspAndroidSdkDetector: () async => null,
           raspIosVersionDetector: () async => null,
+          keyValueStore: InMemoryKeyValueStore(),
+          offlineDatabase: db,
         ),
       );
       return (result, exporter);

@@ -37,7 +37,14 @@ class _FakeSessionStore extends SessionStore {
   }
 }
 
+final _moduleProvidedText = Provider<String>((ref) => 'default');
+
 class _HomeModule extends FeatureModule {
+  _HomeModule({this.onInit});
+
+  final Future<void> Function(Ref ref)? onInit;
+  int initCount = 0;
+
   @override
   String get id => 'home';
 
@@ -45,10 +52,26 @@ class _HomeModule extends FeatureModule {
   String? get flagKey => null;
 
   @override
+  List<Override> get providerOverrides => [
+    _moduleProvidedText.overrideWithValue('MODULE_OVERRIDE_VALUE'),
+  ];
+
+  @override
+  Future<void> init(Ref ref) async {
+    initCount++;
+    if (onInit != null) {
+      await onInit!(ref);
+    }
+  }
+
+  @override
   List<RouteBase> routes(Ref ref) => [
     GoRoute(
       path: '/home',
-      builder: (context, state) => const Text('HOME_CONTENT'),
+      builder: (context, state) => Consumer(
+        builder: (context, ref, _) =>
+            Text('HOME_CONTENT:${ref.watch(_moduleProvidedText)}'),
+      ),
     ),
   ];
 
@@ -63,32 +86,39 @@ class _HomeModule extends FeatureModule {
   ];
 }
 
-Session _session() => Session(
+Session _session({String? sub}) => Session(
   accessToken: 'fake-token',
   expiresAt: DateTime.now().add(const Duration(hours: 1)),
-  claims: JwtClaims.fromJson(const {}),
+  claims: JwtClaims.fromJson({'sub': ?sub}),
 );
 
-AppConfig _config() => AppConfig(
+AppConfig _config({String? posthogHost}) => AppConfig(
   productKey: 'product',
   appVersion: '1.0.0',
   environment: PenguinEnvironment.prealpha,
   apiBaseUrl: Uri.parse('https://api.product.example'),
+  posthogHost: posthogHost,
+  posthogProjectKey: posthogHost == null ? null : 'phc_test',
   licenseServerUrl: 'https://license.penguintech.io',
 );
 
-AppManifest _manifest() => AppManifest(
+AppManifest _manifest({
+  List<FeatureModule>? features,
+  AppBrand brand = const AppBrand(),
+  String? posthogHost,
+}) => AppManifest(
   productKey: 'product',
   appName: 'Test App',
   appVersion: '1.0.0',
-  config: _config(),
+  config: _config(posthogHost: posthogHost),
   auth: AuthConfig.hosted(
     issuer: Uri.parse('https://api.product.example'),
     clientId: 'test',
     redirectUri: 'io.penguintech.test://oauth/callback',
   ),
-  features: [_HomeModule()],
+  features: features ?? [_HomeModule()],
   homeRoute: '/home',
+  brand: brand,
 );
 
 /// [overrides] plus the underlying [telemetry] instance — callers must
@@ -102,15 +132,17 @@ typedef _TestOverrides = ({List<Override> overrides, Telemetry telemetry});
 Future<_TestOverrides> _overrides({
   required FakeAuthBackend authBackend,
   InMemoryTelemetryExporter? exporter,
+  FlagSource? flagSource,
+  String? posthogHost,
 }) async {
-  final config = _config();
+  final config = _config(posthogHost: posthogHost);
   final telemetry = await Telemetry.start(
     TelemetryConfig.fromAppConfig(config),
     exporter: exporter ?? InMemoryTelemetryExporter(),
   );
   final featureFlags = FeatureFlags(
     config: FlagsConfig.fromAppConfig(config),
-    flags: FakeFlagSource(),
+    flags: flagSource ?? FakeFlagSource(),
     license: FakeLicenseSource(),
     cache: InMemoryFlagCache(),
     log: telemetry.logger,
@@ -156,15 +188,15 @@ void main() {
       // AuthController.initialize() lands on unauthenticated → redirected
       // to the hosted login screen, never the module content.
       expect(find.text('Continue to sign in'), findsOneWidget);
-      expect(find.text('HOME_CONTENT'), findsNothing);
+      expect(find.textContaining('HOME_CONTENT'), findsNothing);
 
       await tester.tap(find.text('Continue to sign in'));
       await tester.pumpAndSettle();
 
       // A successful interactive login flips AuthController to
       // authenticated; refreshListenable re-runs the redirect and lands on
-      // the home route.
-      expect(find.text('HOME_CONTENT'), findsOneWidget);
+      // the home route, with module.providerOverrides active.
+      expect(find.text('HOME_CONTENT:MODULE_OVERRIDE_VALUE'), findsOneWidget);
       expect(find.text('Continue to sign in'), findsNothing);
 
       await telemetry.shutdown();
@@ -204,4 +236,159 @@ void main() {
 
     await telemetry.shutdown();
   });
+
+  testWidgets(
+    'uses manifest.brand.displayName ?? manifest.appName across MaterialApp, '
+    'HostedLoginScreen, and ConsoleVersion',
+    (tester) async {
+      final authBackend = FakeAuthBackend();
+      final (:overrides, :telemetry) = await _overrides(
+        authBackend: authBackend,
+      );
+      final manifest = _manifest(
+        brand: const AppBrand(displayName: 'Brand Title'),
+      );
+
+      await pumpPenguinApp(tester, manifest, overrides: overrides);
+      await tester.pumpAndSettle();
+
+      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.title, 'Brand Title');
+      expect(find.text('Brand Title'), findsOneWidget);
+      final console = tester.widget<ConsoleVersion>(
+        find.byType(ConsoleVersion),
+      );
+      expect(console.appName, 'Brand Title');
+
+      await telemetry.shutdown();
+    },
+  );
+
+  testWidgets(
+    'calls FeatureModule.init(Ref) once on startup and logs errors via loggerProvider',
+    (tester) async {
+      final exporter = InMemoryTelemetryExporter();
+      final authBackend = FakeAuthBackend();
+      final (:overrides, :telemetry) = await _overrides(
+        authBackend: authBackend,
+        exporter: exporter,
+      );
+
+      Ref? capturedRef;
+      final okModule = _HomeModule(
+        onInit: (ref) async {
+          capturedRef = ref;
+          // Verify Ref can read module.providerOverrides.
+          expect(ref.read(_moduleProvidedText), 'MODULE_OVERRIDE_VALUE');
+        },
+      );
+      final failingModule = _FailingInitModule();
+      final manifest = _manifest(features: [okModule, failingModule]);
+
+      await pumpPenguinApp(tester, manifest, overrides: overrides);
+      await tester.pumpAndSettle();
+
+      expect(okModule.initCount, 1);
+      expect(capturedRef, isNotNull);
+      expect(failingModule.initCount, 1);
+
+      // Rebuild widget tree — init must not run a second time.
+      await tester.pump();
+      expect(okModule.initCount, 1);
+      expect(failingModule.initCount, 1);
+
+      await telemetry.flush();
+      expect(
+        exporter.logs.any(
+          (l) => l.message.contains('Feature module initialization failed'),
+        ),
+        isTrue,
+      );
+
+      await telemetry.shutdown();
+    },
+  );
+
+  testWidgets(
+    'refreshes feature flags with session.claims.sub when transitioning to Authenticated',
+    (tester) async {
+      final flagSource = FakeFlagSource(
+        initialResult: const Result.ok({'product.extra': true}),
+      );
+      final authBackend = FakeAuthBackend()
+        ..queueLogin(Result.ok(_session(sub: 'user-42')));
+      final (:overrides, :telemetry) = await _overrides(
+        authBackend: authBackend,
+        flagSource: flagSource,
+        posthogHost: 'https://posthog.example',
+      );
+
+      await pumpPenguinApp(
+        tester,
+        _manifest(posthogHost: 'https://posthog.example'),
+        overrides: overrides,
+      );
+      await tester.pumpAndSettle();
+
+      // Clear the startup distinctId ('test') so we isolate the post-login call.
+      flagSource.distinctIds.clear();
+
+      await tester.tap(find.text('Continue to sign in'));
+      await tester.pumpAndSettle();
+
+      expect(flagSource.distinctIds, ['user-42']);
+
+      await telemetry.shutdown();
+    },
+  );
+
+  testWidgets(
+    'does not trigger flag refresh on login when session.claims.sub is null',
+    (tester) async {
+      final flagSource = FakeFlagSource();
+      final authBackend = FakeAuthBackend()..queueLogin(Result.ok(_session()));
+      final (:overrides, :telemetry) = await _overrides(
+        authBackend: authBackend,
+        flagSource: flagSource,
+        posthogHost: 'https://posthog.example',
+      );
+
+      await pumpPenguinApp(
+        tester,
+        _manifest(posthogHost: 'https://posthog.example'),
+        overrides: overrides,
+      );
+      await tester.pumpAndSettle();
+      flagSource.distinctIds.clear();
+
+      await tester.tap(find.text('Continue to sign in'));
+      await tester.pumpAndSettle();
+
+      expect(flagSource.distinctIds, isEmpty);
+
+      await telemetry.shutdown();
+    },
+  );
+}
+
+class _FailingInitModule extends FeatureModule {
+  int initCount = 0;
+
+  @override
+  String get id => 'failing';
+
+  @override
+  String? get flagKey => null;
+
+  @override
+  Future<void> init(Ref ref) async {
+    initCount++;
+    throw StateError('init boom');
+  }
+
+  @override
+  List<RouteBase> routes(Ref ref) => const [];
+
+  @override
+  List<NavigationDestinationSpec> get destinations => const [];
 }

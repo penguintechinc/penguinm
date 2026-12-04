@@ -123,9 +123,11 @@ List<String> _parseStringList(dynamic value) {
 
 /// Parses a Unix timestamp (seconds since epoch) to DateTime.
 DateTime? _parseTimestamp(dynamic value) {
-  if (value == null) return null;
-  if (value is int) {
-    return DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true);
+  if (value is num && value.isFinite) {
+    return DateTime.fromMillisecondsSinceEpoch(
+      value.toInt() * 1000,
+      isUtc: true,
+    );
   }
   return null;
 }

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/auth.dart';
 import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
 import 'package:penguin_core/ui.dart';
 import 'package:penguincloud/login_screen.dart';
 
@@ -23,10 +24,12 @@ AppManifest _manifest() => AppManifest(
 );
 
 Widget _buildTestWidget() {
+  final manifest = _manifest();
   return ProviderScope(
+    overrides: [initialAppConfigProvider.overrideWithValue(manifest.config)],
     child: MaterialApp(
       theme: PenguinTheme.dark(),
-      home: PenguinCloudLoginScreen(manifest: _manifest()),
+      home: PenguinCloudLoginScreen(manifest: manifest),
     ),
   );
 }
