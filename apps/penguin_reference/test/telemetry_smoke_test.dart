@@ -3,9 +3,10 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 /// Allows this test's `OtlpHttpJsonExporter`/`OtlpSinkClient` calls to use
@@ -53,8 +54,8 @@ void main() {
     // Timer here — the 5s network timeouts and the 100ms delay — elapses
     // in real wall-clock time, same as the existing precedent for
     // real-HTTP tests in this repo (e.g.
-    // `packages/penguin_telemetry/test/contract/otlp_sink_contract_test.dart`,
-    // `packages/penguin_api/test/retry_client_test.dart`).
+    // `packages/penguin_core/test/telemetry/contract/otlp_sink_contract_test.dart`,
+    // `packages/penguin_core/test/api/retry_client_test.dart`).
     test('emits logs, metrics, and traces', () async {
       // Runtime env var, not a `--dart-define`: `telemetry-validate.sh`
       // sets `OTLP_SINK` as a process environment variable
@@ -98,6 +99,9 @@ void main() {
             connectivityMonitor: FakeConnectivityMonitor(),
             flagCache: InMemoryFlagCache(),
             authBackend: FakeAuthBackend(),
+            raspEngine: FakeRaspEngine(),
+            raspAndroidSdkDetector: () async => null,
+            raspIosVersionDetector: () async => null,
           ),
         );
 

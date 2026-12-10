@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_update/penguin_update.dart';
+import 'package:penguin_core/update.dart';
 
 void main() {
   group('FakeUpdateChecker', () {

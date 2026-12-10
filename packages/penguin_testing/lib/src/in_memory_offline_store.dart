@@ -1,5 +1,5 @@
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/offline.dart';
 
 /// In-memory [OfflineStore] fake: entries live in a nested map instead of
 /// sqlite, so offline-read tests never touch the filesystem.

@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'ai_research_client.dart';
 import 'models.dart';

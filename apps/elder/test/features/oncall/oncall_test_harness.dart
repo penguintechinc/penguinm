@@ -6,12 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_flags/penguin_flags.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/flags.dart';
+import 'package:penguin_core/offline.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 import '../../fixtures/elder_fixtures.dart';
 

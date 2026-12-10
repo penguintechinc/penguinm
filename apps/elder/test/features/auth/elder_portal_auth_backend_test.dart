@@ -4,12 +4,12 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:elder/features/auth/elder_portal_auth_backend.dart';
-import 'package:flutter_libs/flutter_libs.dart' show LoginResponse;
+import 'package:penguin_core/widgets.dart' show LoginResponse;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 String _buildJwt({

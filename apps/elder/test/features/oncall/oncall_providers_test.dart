@@ -6,7 +6,7 @@ import 'package:elder/features/oncall/oncall_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 import '../../fixtures/elder_fixtures.dart';
 import 'oncall_test_harness.dart';

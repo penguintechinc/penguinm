@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_api/penguin_api.dart';
+import 'package:penguin_core/api.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/offline.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 /// WCAG 2.1 relative-luminance contrast ratio — the same formula the W3C
 /// contrast checker uses — computed from `Color.computeLuminance()` per

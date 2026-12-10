@@ -55,8 +55,8 @@ dependencies:
   # win32 chain that previously forced this down to 12.4.0 is gone.
   device_info_plus: 13.2.0
   crypto: 3.0.7
-  flutter_libs:
-    path: ../../packages/flutter_libs
+  penguin_core:
+    path: ../../packages/penguin_core
 
 dev_dependencies:
   flutter_test:

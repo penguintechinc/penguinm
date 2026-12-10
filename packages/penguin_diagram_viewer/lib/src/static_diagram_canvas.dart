@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'color_parser.dart';
 import 'models.dart';

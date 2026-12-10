@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/telemetry.dart';
 
 void main() {
   test('goRouterProvider throws until PenguinApp overrides it', () {

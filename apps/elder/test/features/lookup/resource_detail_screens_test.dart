@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:penguin_offline/penguin_offline.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/offline.dart';
+import 'package:penguin_core/ui.dart';
 
 import '../../fixtures/elder_fixtures.dart';
 import 'lookup_test_harness.dart';

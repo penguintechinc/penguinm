@@ -1,5 +1,5 @@
-import 'package:penguin_api/penguin_api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/api.dart';
+import 'package:penguin_core/contracts.dart';
 import 'models/models.dart';
 
 /// Repository wrapping Waddles Hub API v1 endpoints via [PenguinApiClient].

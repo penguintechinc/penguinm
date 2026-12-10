@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/offline.dart';
 
 import '../data/notes_repository.dart';
 import '../domain/note.dart';

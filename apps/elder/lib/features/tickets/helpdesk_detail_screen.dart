@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/offline.dart';
+import 'package:penguin_core/ui.dart';
 
 import '../../core/elder_repositories.dart';
 import '../../core/models/models.dart';

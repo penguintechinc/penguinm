@@ -86,7 +86,7 @@ build-android: ## Build an app inside the toolchain image. Vars: APP= FLAVOR=<de
 	$(SCRIPTS)/build-android.sh $(APP) $(FLAVOR) $(if $(FORMAT),$(FORMAT),apk)
 
 docker-build: ## Build the penguinm/flutter-android:local toolchain image
-	docker build -f tooling/docker/Dockerfile.flutter-android -t penguinm/flutter-android:local .
+	docker build --target toolchain -f tooling/docker/Dockerfile.flutter-android -t penguinm/flutter-android:local .
 
 new-app: ## Scaffold a new app. Vars: NAME= PRODUCT= DISPLAY=
 	@if [ -z "$(NAME)" ] || [ -z "$(PRODUCT)" ] || [ -z "$(DISPLAY)" ]; then \

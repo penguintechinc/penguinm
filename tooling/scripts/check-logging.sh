@@ -60,18 +60,18 @@ violations=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   # Sanctioned logging-sink implementations: these files ARE the logging output
-  # channel (penguin_core's canonical PenguinLogger console sink, and flutter_libs'
+  # channel (penguin_core's canonical PenguinLogger console sink, and the widgets area's
   # shared sanitized/version console utilities), so they legitimately call
   # developer.log. Everything else must route through PenguinLogger. Narrow, explicit
   # allowlist — any OTHER file with print(/debugPrint(/developer.log( still FAILs.
   case "$f" in
-    */packages/penguin_core/lib/src/console_logger.dart|\
-    */packages/flutter_libs/lib/src/console_version/version_logger.dart|\
-    */packages/flutter_libs/lib/src/form_modal_builder/sanitized_logger.dart|\
+    */packages/penguin_core/lib/src/contracts/console_logger.dart|\
+    */packages/penguin_core/lib/src/widgets/console_version/version_logger.dart|\
+    */packages/penguin_core/lib/src/widgets/form_modal_builder/sanitized_logger.dart|\
     */apps/gazer/lib/services/gazer_log.dart|\
-    packages/penguin_core/lib/src/console_logger.dart|\
-    packages/flutter_libs/lib/src/console_version/version_logger.dart|\
-    packages/flutter_libs/lib/src/form_modal_builder/sanitized_logger.dart|\
+    packages/penguin_core/lib/src/contracts/console_logger.dart|\
+    packages/penguin_core/lib/src/widgets/console_version/version_logger.dart|\
+    packages/penguin_core/lib/src/widgets/form_modal_builder/sanitized_logger.dart|\
     apps/gazer/lib/services/gazer_log.dart)
       echo "check-logging: allow - $f (sanctioned logging sink)"
       continue

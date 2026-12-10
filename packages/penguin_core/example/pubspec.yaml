@@ -1,0 +1,19 @@
+name: penguin_core_example
+description: Example app demonstrating the penguin_core widgets area.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: '>=3.12.2 <4.0.0'
+  flutter: '>=3.44.8'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  penguin_core:
+    path: ../
+
+dev_dependencies:
+  penguin_lints:
+    path: ../../penguin_lints

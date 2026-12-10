@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 /// Represents an ALTCHA proof-of-work challenge served by
 /// `GET /api/v1/auth/captcha-challenge`.

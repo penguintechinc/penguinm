@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/telemetry.dart';
 
 /// In-memory [TelemetryExporter] fake: every exported log record, metric,
 /// and span is appended to a list instead of leaving the process, so tests

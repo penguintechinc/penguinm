@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:url_launcher/url_launcher.dart' show LaunchMode;
 
 class _ScriptedLauncher implements UrlLauncher {

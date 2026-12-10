@@ -1,5 +1,5 @@
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
 
 /// Scripted [AuthBackend] fake: [login]/[refresh]/[logout] each draw from
 /// their own FIFO queue of [Result]s, recording every request/session they

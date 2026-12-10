@@ -4,12 +4,13 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_offline/penguin_offline.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/offline.dart';
+import 'package:penguin_core/telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/ui.dart';
 
 /// In-memory [SessionStore] stand-in — the real default touches
 /// `flutter_secure_storage`, which has no confirmed-safe platform
@@ -149,6 +150,9 @@ void main() {
         addTearDown(db.close);
         final services = ShellServices(
           connectivityMonitor: FakeConnectivityMonitor(),
+          raspEngine: FakeRaspEngine(),
+          raspAndroidSdkDetector: () async => null,
+          raspIosVersionDetector: () async => null,
           authBackend: authBackend,
           telemetryExporter: exporter,
           // FlagCache's first `.load()` resolves `SharedPreferences.
@@ -211,6 +215,9 @@ void main() {
         addTearDown(db.close);
         final services = ShellServices(
           connectivityMonitor: fakeMonitor,
+          raspEngine: FakeRaspEngine(),
+          raspAndroidSdkDetector: () async => null,
+          raspIosVersionDetector: () async => null,
           authBackend: FakeAuthBackend(),
           telemetryExporter: InMemoryTelemetryExporter(),
           flagCache: InMemoryFlagCache(),

@@ -5,8 +5,9 @@ import 'package:elder/manifest.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_telemetry/penguin_telemetry.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
+import 'package:penguin_core/telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 
 /// Allows this test's `OtlpHttpJsonExporter`/`OtlpSinkClient` calls to use

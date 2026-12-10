@@ -1,7 +1,7 @@
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
-import 'package:penguin_ui/penguin_ui.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/ui.dart';
 
 import 'features/ai/ai_module.dart';
 import 'features/auth/elder_login_screen.dart';

@@ -50,6 +50,15 @@ extensions.configure<ApplicationExtension> {
         }
     }
 
+    // lintVitalAnalyze* crashes inside AGP's Kotlin-FIR lint on the shared `*.gradle.kts`
+    // build scripts (`findFirCompiledSymbol ... not compiled`, a lint bug) and aborts every
+    // release build. Full `flutter analyze` + dart lints remain the gate; re-enable once the
+    // AGP/lint fix ships.
+    lint {
+        // TEMPORARY: AGP lint K2 crash on .gradle.kts build scripts (findFirCompiledSymbol) — see penguinm issue "Restore Android lint gate"; do not remove without a working lint gate.
+        checkReleaseBuilds = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

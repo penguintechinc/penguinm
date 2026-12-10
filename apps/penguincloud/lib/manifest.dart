@@ -1,6 +1,6 @@
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_auth/penguin_auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/auth.dart';
+import 'package:penguin_core/contracts.dart';
 
 import 'features/profile/profile_module.dart';
 import 'features/springboard/springboard_module.dart';

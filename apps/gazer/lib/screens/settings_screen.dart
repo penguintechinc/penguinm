@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_libs/flutter_libs.dart';
+import 'package:penguin_core/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';

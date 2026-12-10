@@ -7,9 +7,9 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:penguin_core/penguin_core.dart'
+import 'package:penguin_core/state.dart'
     show InMemoryKeyValueStore, keyValueStoreProvider;
-import 'package:penguin_offline/penguin_offline.dart'
+import 'package:penguin_core/offline.dart'
     show OfflineDatabase, offlineDatabaseProvider;
 
 import 'src/app_manifest.dart';
