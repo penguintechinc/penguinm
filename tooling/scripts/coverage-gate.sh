@@ -76,7 +76,7 @@ sum_lh=0
 
 for pkg in $candidates; do
   if [ -d "$pkg/lib" ]; then
-    has_dart="$(find "$pkg/lib" -name '*.dart' | head -n1)"
+    has_dart="$(find "$pkg/lib" -name '*.dart' -print -quit)"
   else
     has_dart=""
   fi

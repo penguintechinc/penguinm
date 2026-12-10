@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 /// Configuration and health status returned by the AI research config
 /// endpoint, indicating available models, enabled modules, and Ollama state.

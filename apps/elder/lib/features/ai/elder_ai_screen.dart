@@ -6,7 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:penguin_ai/penguin_ai.dart';
 import 'package:penguin_core/api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
 import 'package:penguin_core/offline.dart';
 import 'package:penguin_core/ui.dart';
 

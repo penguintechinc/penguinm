@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'session.dart';
 
 /// Persists authenticated sessions in flutter_secure_storage (encrypted on device).

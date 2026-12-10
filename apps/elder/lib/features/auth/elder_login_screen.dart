@@ -3,7 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:penguin_core/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:penguin_core/auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
 
 import '../../core/elder_providers.dart';
 import 'elder_portal_auth_backend.dart';

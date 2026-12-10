@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/api.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_core/offline.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 

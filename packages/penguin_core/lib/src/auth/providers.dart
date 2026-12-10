@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/state.dart';
 
 import 'auth_backend.dart';
 import 'auth_controller.dart';

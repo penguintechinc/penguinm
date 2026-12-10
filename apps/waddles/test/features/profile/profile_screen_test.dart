@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:penguin_core/api.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:waddles/core/models/models.dart';
 import 'package:waddles/core/waddles_providers.dart';
 import 'package:waddles/core/waddles_repository.dart';

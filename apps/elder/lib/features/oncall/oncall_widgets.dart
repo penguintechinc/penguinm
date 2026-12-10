@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:penguin_core/widgets.dart';
 import 'package:intl/intl.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_core/ui.dart';
 
 /// Shared date/time formatting and status badge widgets for Elder On-Call

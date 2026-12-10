@@ -11,7 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:penguin_core/api.dart';
 import 'package:penguin_core/auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
 import 'package:penguin_core/offline.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 

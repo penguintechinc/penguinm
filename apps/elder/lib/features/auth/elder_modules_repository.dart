@@ -1,7 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:penguin_core/api.dart';
 import 'package:penguin_core/auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
+import 'package:penguin_core/state.dart';
 import 'package:penguin_core/offline.dart';
 
 import 'elder_portal_auth_backend.dart';

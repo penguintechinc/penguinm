@@ -6,7 +6,7 @@ import 'package:nest_drive/manifest.dart';
 import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_app_shell/testing.dart';
 import 'package:penguin_core/auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_core/telemetry.dart';
 import 'package:penguin_testing/penguin_testing.dart';
 import 'package:penguin_core/update.dart';

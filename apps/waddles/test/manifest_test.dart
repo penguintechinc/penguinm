@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:penguin_core/auth.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:waddles/core/waddles_providers.dart';
 import 'package:waddles/features/activity/activity_module.dart';
 import 'package:waddles/features/chat/chat_module.dart';

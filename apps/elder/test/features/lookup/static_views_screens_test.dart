@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:penguin_diagram_viewer/penguin_diagram_viewer.dart';
 import 'package:penguin_core/offline.dart';
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 import 'package:penguin_core/ui.dart';
 
 import '../../fixtures/elder_fixtures.dart';

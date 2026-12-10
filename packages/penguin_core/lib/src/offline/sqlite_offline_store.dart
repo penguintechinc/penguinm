@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:penguin_core/penguin_core.dart';
+import 'package:penguin_core/contracts.dart';
 
 import 'cached_entry.dart';
 import 'offline_database.dart';
