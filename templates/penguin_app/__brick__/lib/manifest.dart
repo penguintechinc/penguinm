@@ -33,6 +33,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     ),
     brand: const AppBrand(displayName: '{{display_name}}'),
     features: const [HomeModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: '{{product_key}}.app',
+      productSlug: '{{product_key}}',
+    ),
     applicationId: 'io.penguintech.{{name}}',
   );
 }

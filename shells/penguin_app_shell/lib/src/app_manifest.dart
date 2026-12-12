@@ -14,6 +14,27 @@ class ServerPreset {
   /// Creates a [ServerPreset] with a short [label] and [url].
   const ServerPreset({required this.label, required this.url});
 
+  /// Standard PenguinTech server presets for a product hosted at [domain]
+  /// (e.g. `waddles.app`) with internal slug [productSlug] (e.g. `waddles`):
+  /// Global (`https://app.<domain>`), EU (`https://eu-app.<domain>`),
+  /// Beta (`https://<productSlug>.penguintech.cloud`), and
+  /// Alpha (`https://<productSlug>-alpha.penguintech.cloud:8443`).
+  static List<ServerPreset> forProduct({
+    required String domain,
+    required String productSlug,
+  }) => [
+    ServerPreset(label: 'Global', url: Uri.parse('https://app.$domain')),
+    ServerPreset(label: 'EU', url: Uri.parse('https://eu-app.$domain')),
+    ServerPreset(
+      label: 'Beta',
+      url: Uri.parse('https://$productSlug.penguintech.cloud'),
+    ),
+    ServerPreset(
+      label: 'Alpha',
+      url: Uri.parse('https://$productSlug-alpha.penguintech.cloud:8443'),
+    ),
+  ];
+
   /// Short button label (e.g. `Global`, `EU`, `Beta`, `Alpha`).
   final String label;
 

@@ -37,6 +37,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     ),
     brand: const AppBrand(displayName: 'Ruffled'),
     features: const [HomeModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'waddles.app',
+      productSlug: 'waddles',
+    ),
     applicationId: 'io.penguintech.ruffled',
   );
 }

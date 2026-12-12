@@ -7,8 +7,11 @@
 set -euo pipefail
 
 IMAGE="penguinm/flutter-android:local"
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  echo "flutter-analyze.sh: FAIL - $IMAGE not found locally; run 'make docker-build' first" >&2
+USE_DOCKER=0
+if command -v docker >/dev/null 2>&1 && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  USE_DOCKER=1
+elif ! command -v flutter >/dev/null 2>&1; then
+  echo "flutter-analyze.sh: FAIL - neither $IMAGE (docker) nor host flutter found" >&2
   exit 1
 fi
 
@@ -29,12 +32,21 @@ if [ "${#dirs[@]}" -eq 0 ]; then
   exit 1
 fi
 
-echo "flutter-analyze.sh: analyzing ${#dirs[@]} package(s) in $IMAGE: ${dirs[*]}"
-docker run --rm -u "$(id -u):0" -e HOME=/tmp/home -v "$PWD":/work -w /work "$IMAGE" bash -c '
-  set -euo pipefail
-  mkdir -p "$HOME"
-  flutter pub get >/dev/null
-  for d in "$@"; do
+if [ "$USE_DOCKER" -eq 1 ]; then
+  echo "flutter-analyze.sh: analyzing ${#dirs[@]} package(s) in $IMAGE: ${dirs[*]}"
+  docker run --rm -u "$(id -u):0" -e HOME=/tmp/home -v "$PWD":/work -w /work "$IMAGE" bash -c '
+    set -euo pipefail
+    mkdir -p "$HOME"
+    flutter pub get >/dev/null
+    for d in "$@"; do
+      echo "flutter analyze: $d"
+      (cd "$d" && flutter analyze --fatal-infos)
+    done' _ "${dirs[@]}"
+else
+  echo "flutter-analyze.sh: analyzing ${#dirs[@]} package(s) with host flutter: ${dirs[*]}"
+  ulimit -n 65536 2>/dev/null || true
+  for d in "${dirs[@]}"; do
     echo "flutter analyze: $d"
-    (cd "$d" && flutter analyze --fatal-infos)
-  done' _ "${dirs[@]}"
+    (cd "$d" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX flutter analyze --fatal-infos)
+  done
+fi

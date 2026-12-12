@@ -34,5 +34,9 @@ AppManifest buildManifest() {
     // convention's `minSdk = 24`); the `penguin_reference.disable-rasp`
     // PostHog flag is the runtime kill switch — see docs/RASP.md.
     raspPolicy: const RaspPolicy(),
+    serverPresets: ServerPreset.forProduct(
+      domain: 'penguinm.app',
+      productSlug: 'penguinm',
+    ),
   );
 }

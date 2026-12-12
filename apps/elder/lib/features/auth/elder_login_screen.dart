@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:penguin_app_shell/penguin_app_shell.dart';
 import 'package:penguin_core/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:penguin_core/auth.dart';
@@ -40,13 +41,22 @@ final elderPortalAuthBackendProvider = Provider<ElderPortalAuthBackend>((ref) {
 class ElderLoginScreen extends ConsumerStatefulWidget {
   /// Creates an [ElderLoginScreen] wired to [elderPortalAuthBackendProvider]
   /// (or an explicit [backend] for isolated tests).
-  const ElderLoginScreen({super.key, this.backend, this.appName = 'Elder'});
+  const ElderLoginScreen({
+    super.key,
+    this.backend,
+    this.appName = 'Elder',
+    this.serverPresets,
+  });
 
   /// Optional explicit portal auth backend override.
   final ElderPortalAuthBackend? backend;
 
   /// Application display title rendered in the branding header and side pane.
   final String appName;
+
+  /// Optional named server presets (defaults to standard Elder presets:
+  /// Global, EU, Beta, Alpha).
+  final List<ServerPreset>? serverPresets;
 
   @override
   ConsumerState<ElderLoginScreen> createState() => _ElderLoginScreenState();
@@ -482,6 +492,31 @@ class _ElderLoginScreenState extends ConsumerState<ElderLoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset
+                          in widget.serverPresets ??
+                              ServerPreset.forProduct(
+                                domain: 'elderrms.app',
+                                productSlug: 'elder',
+                              ))
+                        ChoiceChip(
+                          key: Key('serverPreset_${preset.label}'),
+                          label: Text(preset.label),
+                          selected: apiBaseUrl == preset.url,
+                          onSelected: _isSubmitting
+                              ? null
+                              : (_) {
+                                  _serverUrlController.text = preset.url
+                                      .toString();
+                                  _applyServerUrl();
+                                },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
                   TextFormField(
                     key: const Key('serverUrlField'),
                     controller: _serverUrlController,
@@ -490,7 +525,7 @@ class _ElderLoginScreenState extends ConsumerState<ElderLoginScreen> {
                     style: TextStyle(color: elder.inputText, fontSize: 14),
                     decoration: _inputDecoration(
                       elder,
-                      hintText: 'https://api.elderrms.app',
+                      hintText: 'https://app.elderrms.app',
                     ),
                     validator: (value) {
                       if (!_showServerConfig) return null;

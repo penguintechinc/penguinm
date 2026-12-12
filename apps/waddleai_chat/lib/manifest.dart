@@ -37,6 +37,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     ),
     brand: const AppBrand(displayName: 'WaddleAI Chat'),
     features: const [HomeModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'waddleai.app',
+      productSlug: 'waddleai',
+    ),
     applicationId: 'io.penguintech.waddleai_chat',
   );
 }

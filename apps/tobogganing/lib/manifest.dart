@@ -37,6 +37,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     ),
     brand: const AppBrand(displayName: 'Tobogganing'),
     features: const [HomeModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'tobogganing.app',
+      productSlug: 'tobogganing',
+    ),
     applicationId: 'io.penguintech.tobogganing',
   );
 }
