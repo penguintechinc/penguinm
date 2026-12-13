@@ -741,5 +741,37 @@ void main() {
         expect(find.textContaining('HTTP 502'), findsOneWidget);
       },
     );
+
+    testWidgets('selecting a server preset chip updates server URL', (
+      tester,
+    ) async {
+      final harness = _createHarness(
+        client: MockClient((_) async => http.Response('{}', 200)),
+      );
+      await tester.pumpWidget(harness.buildApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('serverUrlToggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('serverPreset_Global')), findsOneWidget);
+      expect(find.byKey(const Key('serverPreset_EU')), findsOneWidget);
+      expect(find.byKey(const Key('serverPreset_Beta')), findsOneWidget);
+      expect(find.byKey(const Key('serverPreset_Alpha')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('serverPreset_EU')));
+      await tester.pumpAndSettle();
+      expect(
+        harness.container!.read(appConfigProvider).apiBaseUrl,
+        Uri.parse('https://eu-app.elderrms.app'),
+      );
+
+      await tester.tap(find.byKey(const Key('serverPreset_Beta')));
+      await tester.pumpAndSettle();
+      expect(
+        harness.container!.read(appConfigProvider).apiBaseUrl,
+        Uri.parse('https://elder.penguintech.cloud'),
+      );
+    });
   });
 }

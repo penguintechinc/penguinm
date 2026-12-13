@@ -61,6 +61,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     config: config,
     auth: auth,
     features: [SpringboardModule(), ProfileModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'penguincloud.io',
+      productSlug: 'penguincloud',
+    ),
     applicationId: 'io.penguintech.penguincloud',
     loginBuilder: (context, ref) => PenguinCloudLoginScreen(manifest: manifest),
   );

@@ -45,6 +45,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
       AiModule(),
       LookupModule(),
     ],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'elderrms.app',
+      productSlug: 'elder',
+    ),
     applicationId: 'io.penguintech.elder',
     loginBuilder: (context, ref) => const ElderLoginScreen(appName: 'Elder'),
   );

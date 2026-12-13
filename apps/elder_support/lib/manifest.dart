@@ -37,6 +37,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     ),
     brand: const AppBrand(displayName: 'Elder Support'),
     features: const [HomeModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'elderrms.app',
+      productSlug: 'elder',
+    ),
     applicationId: 'io.penguintech.elder_support',
   );
 }

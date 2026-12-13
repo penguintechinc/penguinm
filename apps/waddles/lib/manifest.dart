@@ -47,18 +47,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
       LeaderboardModule(),
       ProfileModule(),
     ],
-    serverPresets: [
-      ServerPreset(label: 'Global', url: Uri.parse('https://app.waddles.app')),
-      ServerPreset(label: 'EU', url: Uri.parse('https://eu-app.waddles.app')),
-      ServerPreset(
-        label: 'Beta',
-        url: Uri.parse('https://waddles.penguintech.cloud'),
-      ),
-      ServerPreset(
-        label: 'Alpha',
-        url: Uri.parse('https://waddles-alpha.penguintech.cloud:8443'),
-      ),
-    ],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'waddles.app',
+      productSlug: 'waddles',
+    ),
     applicationId: 'io.penguintech.waddles',
   );
 }

@@ -516,5 +516,27 @@ void main() {
         expect(find.text('Share anonymized logs & traces'), findsNothing);
       },
     );
+
+    test(
+      'ServerPreset.forProduct builds Global, EU, Beta, and Alpha presets',
+      () {
+        final presets = ServerPreset.forProduct(
+          domain: 'elderrms.app',
+          productSlug: 'elder',
+        );
+        expect(presets.map((p) => p.label).toList(), [
+          'Global',
+          'EU',
+          'Beta',
+          'Alpha',
+        ]);
+        expect(presets.map((p) => p.url.toString()).toList(), [
+          'https://app.elderrms.app',
+          'https://eu-app.elderrms.app',
+          'https://elder.penguintech.cloud',
+          'https://elder-alpha.penguintech.cloud:8443',
+        ]);
+      },
+    );
   });
 }

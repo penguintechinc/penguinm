@@ -35,6 +35,7 @@ class PenguinCloudLoginScreen extends StatelessWidget {
     brand: manifest.brand,
     homeRoute: manifest.homeRoute,
     loginRoute: manifest.loginRoute,
+    serverPresets: manifest.serverPresets,
   );
 
   @override

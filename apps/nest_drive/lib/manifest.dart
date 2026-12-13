@@ -34,6 +34,10 @@ AppManifest buildManifestFor({required AppConfig config}) {
     ),
     brand: const AppBrand(displayName: 'Nest Drive'),
     features: const [HomeModule()],
+    serverPresets: ServerPreset.forProduct(
+      domain: 'nestdata.app',
+      productSlug: 'nest',
+    ),
     applicationId: 'io.penguintech.nest_drive',
   );
 }
